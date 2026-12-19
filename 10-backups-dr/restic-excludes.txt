@@ -1,0 +1,31 @@
+# restic-excludes.txt — Prevent cloud bloat & live-DB lock hazards
+#
+# 1. Live database working directories (we back up consistent dumps in
+#    appdata/db-dumps/ instead of raw mid-transaction WAL/PGDATA files)
+**/appdata/immich/postgres/**
+**/appdata/paperless/postgres/**
+**/appdata/*/pgdata/**
+**/*.sqlite3-wal
+**/*.sqlite3-shm
+**/kuma.db-wal
+**/kuma.db-shm
+
+# 2. Re-pullable AI model blobs (saves 20-80 GB of B2/S3 cloud bills!)
+**/.ollama/models/**
+**/appdata/ollama/models/**
+**/appdata/open-webui/cache/**
+
+# 3. Ephemeral media transcodes, caches, and replaceable Blu-ray rips
+/mnt/tank/media/**
+/Volumes/Tank/media/**
+**/appdata/jellyfin/cache/**
+**/appdata/jellyfin/transcodes/**
+**/appdata/immich/encoded-video/**
+
+# 4. OS metadata, sockets, and local pre-upgrade rollback scratch dirs
+**/appdata/snapshots/**
+**/.DS_Store
+**/.Spotlight-V100/**
+**/.Trashes/**
+**/__pycache__/**
+**/*.sock

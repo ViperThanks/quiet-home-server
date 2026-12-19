@@ -1,0 +1,67 @@
+# The Quiet Home Server Handbook — Chapter 8
+# File: companion-repo/08-local-ai/docker-compose.linux.yml
+#
+# Track A (Linux Mini PC, optional GPU): Ollama in a container on an
+# isolated network, Open WebUI behind Caddy. Secrets live in .env.
+# Deploy to: /srv/homelab/stacks/local-ai/docker-compose.yml
+name: homelab-local-ai
+
+services:
+  ollama:
+    image: ollama/ollama:0.5.11
+    container_name: ollama
+    restart: unless-stopped
+    env_file:
+      - ./ollama-env-tuning.conf
+    # Loopback-only port for host CLI use. NEVER bind 0.0.0.0 here.
+    ports:
+      - "127.0.0.1:11434:11434"
+    volumes:
+      - /srv/homelab/appdata/ollama:/root/.ollama
+    networks:
+      - ai_internal
+    mem_limit: ${OLLAMA_MEM_LIMIT:-10g}
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  open-webui:
+    image: ghcr.io/open-webui/open-webui:v0.5.18
+    container_name: open_webui
+    restart: unless-stopped
+    depends_on:
+      ollama:
+        condition: service_healthy
+    environment:
+      OLLAMA_BASE_URL: "http://ollama:11434"
+      WEBUI_AUTH: "True"
+      # Set True only to register the first admin account, then False.
+      ENABLE_SIGNUP: "False"
+      WEBUI_SECRET_KEY: ${WEBUI_SECRET_KEY:?required, see .env.example}
+      RAG_EMBEDDING_ENGINE: "ollama"
+      RAG_EMBEDDING_MODEL: "nomic-embed-text:v1.5"
+      ENABLE_OPENAI_API: "False"
+    volumes:
+      - /srv/homelab/appdata/open-webui:/app/backend/data
+    networks:
+      - homelab_proxy
+      - ai_internal
+    mem_limit: 2g
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+networks:
+  homelab_proxy:
+    external: true
+  ai_internal:
+    # Ollama needs outbound internet for 'ollama pull'. Flip to
+    # 'internal: true' once your models are downloaded, for a sealed
+    # net.
+    internal: false

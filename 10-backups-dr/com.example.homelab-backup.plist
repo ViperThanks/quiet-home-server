@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- The Quiet Home Server Handbook — Chapter 10 -->
+<!-- File: companion-repo/10-backups-dr/com.example.homelab-backup.plist -->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.example.homelab-backup</string>
+  <key>UserName</key>
+  <string>ops</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/ops/homelab/scripts/restic-backup.sh</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+    <key>HOMELAB_ROOT</key>
+    <string>/Users/ops/homelab</string>
+    <key>PHOTOS_DIR</key>
+    <string>/Volumes/Tank/photos</string>
+    <key>PAPERLESS_DIR</key>
+    <string>/Volumes/Tank/paperless</string>
+  </dict>
+  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Hour</key>
+    <integer>3</integer>
+    <key>Minute</key>
+    <integer>15</integer>
+  </dict>
+  <key>ProcessType</key>
+  <string>Background</string>
+  <key>LowPriorityIO</key>
+  <true/>
+  <key>StandardOutPath</key>
+  <string>/Users/ops/homelab/appdata/restic-backup.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/ops/homelab/appdata/restic-backup.err.log</string>
+</dict>
+</plist>

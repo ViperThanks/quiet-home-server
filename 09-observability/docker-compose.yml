@@ -1,0 +1,63 @@
+name: observability
+
+services:
+  uptime-kuma:
+    image: louislam/uptime-kuma:1.23.16
+    container_name: uptime-kuma
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3001:3001"
+    volumes:
+      - /srv/homelab/appdata/uptime-kuma:/app/data
+    networks:
+      - homelab_proxy
+    mem_limit: 128m
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD-SHELL", "node extra/healthcheck.js"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
+  beszel:
+    image: henrygd/beszel:0.9.1
+    container_name: beszel
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8090:8090"
+    volumes:
+      - /srv/homelab/appdata/beszel:/beszel_data
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - homelab_proxy
+      - obs_internal
+    mem_limit: 64m
+    security_opt:
+      - no-new-privileges:true
+
+  beszel-agent:
+    image: henrygd/beszel-agent:0.9.1
+    container_name: beszel-agent
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:45876:45876"
+    environment:
+      PORT: "45876"
+      KEY: "${BESZEL_SSH_PUBKEY:?Set BESZEL_SSH_PUBKEY in .env}"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /mnt/tank:/extra-filesystems/tank:ro
+    networks:
+      - obs_internal
+    mem_limit: 32m
+    security_opt:
+      - no-new-privileges:true
+
+networks:
+  homelab_proxy:
+    external: true
+  obs_internal:
+    internal: true

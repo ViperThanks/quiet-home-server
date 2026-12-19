@@ -1,0 +1,40 @@
+# The Quiet Home Server Handbook — Chapter 8
+# File: companion-repo/08-local-ai/docker-compose.macos-hybrid.yml
+#
+# Track B (Apple Silicon): Ollama runs natively on macOS (Metal GPU) and
+# listens on 127.0.0.1:11434; only Open WebUI runs inside OrbStack and
+# reaches the host through host.docker.internal.
+# Deploy to: /Users/ops/homelab/stacks/local-ai/docker-compose.yml
+name: homelab-local-ai
+
+services:
+  open-webui:
+    image: ghcr.io/open-webui/open-webui:v0.5.18
+    container_name: open_webui
+    restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      OLLAMA_BASE_URL: "http://host.docker.internal:11434"
+      WEBUI_AUTH: "True"
+      # Set True only to register the first admin account, then False.
+      ENABLE_SIGNUP: "False"
+      WEBUI_SECRET_KEY: ${WEBUI_SECRET_KEY:?required, see .env.example}
+      RAG_EMBEDDING_ENGINE: "ollama"
+      RAG_EMBEDDING_MODEL: "nomic-embed-text:v1.5"
+      ENABLE_OPENAI_API: "False"
+    volumes:
+      - /Users/ops/homelab/appdata/open-webui:/app/backend/data
+    networks:
+      - homelab_proxy
+    mem_limit: 2g
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+networks:
+  homelab_proxy:
+    external: true

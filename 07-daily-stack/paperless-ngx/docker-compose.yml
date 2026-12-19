@@ -1,0 +1,89 @@
+# The Quiet Home Server Handbook — Chapter 7
+# File: companion-repo/07-daily-stack/paperless-ngx/docker-compose.yml
+#
+# Household document OCR wired to the SMB consume/ drop folder from
+# Chapter 3. Secrets come from .env (copy .env.example).
+# Deploy to: /srv/homelab/stacks/paperless-ngx/docker-compose.yml
+name: homelab-paperless
+
+services:
+  webserver:
+    image: ghcr.io/paperless-ngx/paperless-ngx:2.14.7
+    container_name: paperless_webserver
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      broker:
+        condition: service_healthy
+    environment:
+      PAPERLESS_REDIS: redis://broker:6379
+      PAPERLESS_DBHOST: db
+      PAPERLESS_DBPASS: ${PAPERLESS_DB_PASS:?required in .env}
+      PAPERLESS_SECRET_KEY: ${PAPERLESS_SECRET:?required in .env}
+      PAPERLESS_URL: https://docs.home.example.com
+      PAPERLESS_TIME_ZONE: ${TZ:-Etc/UTC}
+      PAPERLESS_OCR_LANGUAGE: eng
+      PAPERLESS_USERMAP_UID: "1000"
+      PAPERLESS_USERMAP_GID: "1000"
+      # Polling makes SMB/virtiofs drops reliable; inotify does not fire
+      # there.
+      PAPERLESS_CONSUMER_POLLING: "30"
+      # Cap OCR concurrency so bulk imports stay whisper-quiet.
+      PAPERLESS_TASK_WORKERS: "1"
+      PAPERLESS_THREADS_PER_WORKER: "2"
+    volumes:
+      - /srv/homelab/appdata/paperless/data:/usr/src/paperless/data
+      - /mnt/tank/paperless/media:/usr/src/paperless/media
+      - /mnt/tank/paperless/export:/usr/src/paperless/export
+      - /mnt/tank/consume:/usr/src/paperless/consume
+    networks:
+      - homelab_proxy
+      - paperless_internal
+    mem_limit: 2g
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 40s
+
+  broker:
+    image: redis:7.4-alpine
+    container_name: paperless_redis
+    restart: unless-stopped
+    volumes:
+      - /srv/homelab/appdata/paperless/redis:/data
+    networks:
+      - paperless_internal
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 15s
+      timeout: 3s
+      retries: 5
+
+  db:
+    image: postgres:16.8-alpine
+    container_name: paperless_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: paperless
+      POSTGRES_USER: paperless
+      POSTGRES_PASSWORD: ${PAPERLESS_DB_PASS:?required in .env}
+    volumes:
+      - /srv/homelab/appdata/paperless/postgres:/var/lib/postgresql/data
+    networks:
+      - paperless_internal
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -d paperless -U paperless"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+networks:
+  homelab_proxy:
+    external: true
+  paperless_internal:
+    internal: true

@@ -1,0 +1,15 @@
+[Unit]
+Description=Homelab Nightly Quiesced 3-2-1 Restic Backup
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=ops
+Group=ops
+ExecStart=/srv/homelab/scripts/restic-backup.sh
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+PrivateTmp=true
+ProtectSystem=full

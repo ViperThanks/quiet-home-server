@@ -1,0 +1,10 @@
+[Unit]
+Description=Run Homelab 3-2-1 Restic Backup Nightly at 03:15
+
+[Timer]
+OnCalendar=*-*-* 03:15:00
+RandomizedDelaySec=5m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

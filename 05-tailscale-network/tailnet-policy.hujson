@@ -1,0 +1,85 @@
+// The Quiet Home Server Handbook — Chapter 5
+// File: companion-repo/05-tailscale-network/tailnet-policy.hujson
+// Paste into Tailscale Admin Console -> Access Controls (ACL editor).
+// Replace example.com addresses with your actual Tailnet member emails.
+{
+  // Named host aliases keep ACL rules readable and self-documenting.
+  "hosts": {
+    "quiet-srv": "100.64.0.10",
+  },
+
+  // Define human user groups separate from machine service tags.
+  "groups": {
+    "group:family": [
+      "partner@example.com",
+      "family-tablet@example.com",
+    ],
+  },
+
+  // Assign ownership of service tags to Tailnet administrators.
+  // Tagged servers lose personal user identity and disable 180-day
+  // interactive key expiry automatically.
+  "tagOwners": {
+    "tag:homelab-server": ["autogroup:admin"],
+  },
+
+  // Least-privilege packet filter rules (default-deny for unlisted).
+  "acls": [
+    // 1. Admins can manage their own personal devices freely.
+    {
+      "action": "accept",
+      "src":    ["autogroup:admin"],
+      "dst":    ["autogroup:self:*"],
+    },
+
+    // 2. Admins can reach quiet-srv over SSH (22) and HTTP/HTTPS.
+    //    Raw database (5432), Redis (6379), and Ollama (11434) ports
+    //    stay blocked even across the Tailnet.
+    {
+      "action": "accept",
+      "src":    ["autogroup:admin"],
+      "dst": [
+        "tag:homelab-server:22",
+        "tag:homelab-server:80",
+        "tag:homelab-server:443",
+        "tag:homelab-server:8443-8448",
+      ],
+    },
+
+    // 3. Family devices only reach HTTPS reverse-proxy ports.
+    //    Zero SSH access and zero raw container port exposure.
+    {
+      "action": "accept",
+      "src":    ["group:family"],
+      "dst": [
+        "tag:homelab-server:443",
+        "tag:homelab-server:8443-8448",
+      ],
+    },
+
+    // Note: tag:homelab-server has NO rule allowing it to initiate
+    // connections back to autogroup:admin or group:family devices.
+    // Outbound public internet traffic still uses the local gateway.
+  ],
+
+  // Allow tagged servers to request *.ts.net HTTPS certificates.
+  // Uncomment "funnel" ONLY if you intentionally share a temporary
+  // public link via `tailscale funnel`.
+  "nodeAttrs": [
+    {
+      "target": ["tag:homelab-server"],
+      "attr": [
+        // "funnel",
+      ],
+    },
+  ],
+
+  // Built-in policy unit tests run automatically on every ACL save.
+  "tests": [
+    {
+      "src":    "partner@example.com",
+      "accept": ["quiet-srv:443", "quiet-srv:8444"],
+      "deny":   ["quiet-srv:22", "quiet-srv:5432", "quiet-srv:11434"],
+    },
+  ],
+}

@@ -1,0 +1,48 @@
+# The Quiet Home Server Handbook — Chapter 7
+# File: companion-repo/07-daily-stack/jellyfin/docker-compose.yml
+#
+# Silent 4K streaming: Track A (Linux QuickSync) or Track B (macOS
+# Direct Play). Media is mounted read-only so no plugin can delete it.
+# Deploy to: /srv/homelab/stacks/jellyfin/docker-compose.yml
+name: homelab-jellyfin
+
+services:
+  jellyfin:
+    image: jellyfin/jellyfin:10.10.6
+    container_name: jellyfin
+    user: "1000:1000"
+    restart: unless-stopped
+    # Track A (Ubuntu + Intel QuickSync): the first entry must match the
+    # host 'render' group: stat -c '%g' /dev/dri/renderD128  (44 =
+    # video).
+    # Track B (macOS + OrbStack): comment out group_add and devices.
+    group_add:
+      - "${RENDER_GID:-109}"
+      - "44"
+    devices:
+      - /dev/dri:/dev/dri
+    environment:
+      TZ: "${TZ:-Etc/UTC}"
+      JELLYFIN_PublishedServerUrl: "https://media.home.example.com"
+    volumes:
+      - /srv/homelab/appdata/jellyfin/config:/config
+      - /srv/homelab/appdata/jellyfin/cache:/cache
+      - /mnt/tank/media:/media:ro
+    # Direct LAN port for Smart TVs without Split-DNS. Bound to the LAN
+    # IP,
+    # never 0.0.0.0. Everything else enters through Caddy (Chapter 6).
+    ports:
+      - "192.168.1.50:8096:8096"
+    networks:
+      - homelab_proxy
+    mem_limit: 4g
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8096/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+networks:
+  homelab_proxy:
+    external: true

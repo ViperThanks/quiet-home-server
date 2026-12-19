@@ -1,0 +1,108 @@
+# The Quiet Home Server Handbook — Chapter 7
+# File: companion-repo/07-daily-stack/immich/docker-compose.yml
+#
+# Private photo cloud: bulk originals on the capacity tier, hot
+# PostgreSQL on the internal NVMe, ML workers throttled for quiet
+# imports.
+# Deploy to: /srv/homelab/stacks/immich/docker-compose.yml
+name: homelab-immich
+
+services:
+  immich-server:
+    image: ghcr.io/immich-app/immich-server:${IMMICH_VERSION:-v1.132.3}
+    container_name: immich_server
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      REDIS_HOSTNAME: redis
+      DB_HOSTNAME: database
+      IMMICH_MACHINE_LEARNING_URL: http://immich-machine-learning:3003
+    volumes:
+      - ${UPLOAD_LOCATION}:/usr/src/app/upload
+      - /etc/localtime:/etc/localtime:ro
+    depends_on:
+      redis:
+        condition: service_healthy
+      database:
+        condition: service_healthy
+    networks:
+      - homelab_proxy
+      - immich_internal
+    mem_limit: 3g
+    healthcheck:
+      # immich-admin ships in the server image; no curl dependency
+      # needed.
+      test:
+        - "CMD-SHELL"
+        - "immich-admin --help >/dev/null 2>&1 || exit 1"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+  immich-machine-learning:
+    image: >-
+      ghcr.io/immich-app/immich-machine-learning:${IMMICH_VERSION}
+    container_name: immich_machine_learning
+    restart: unless-stopped
+    env_file:
+      - .env
+    volumes:
+      - ${ML_CACHE_LOCATION}:/cache
+    networks:
+      - immich_internal
+    mem_limit: 4g
+
+  redis:
+    image: redis:7.4-alpine
+    container_name: immich_redis
+    restart: unless-stopped
+    command:
+      - "redis-server"
+      - "--save"
+      - "60"
+      - "1"
+      - "--loglevel"
+      - "warning"
+    volumes:
+      - /srv/homelab/appdata/immich/redis:/data
+    networks:
+      - immich_internal
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 15s
+      timeout: 3s
+      retries: 5
+
+  database:
+    image: >-
+      ghcr.io/immich-app/postgres:16-vectorchord0.3.0-pgvectors0.2.0
+    container_name: immich_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+      POSTGRES_USER: ${DB_USERNAME:-immich}
+      POSTGRES_DB: ${DB_DATABASE_NAME:-immich}
+      POSTGRES_INITDB_ARGS: "--data-checksums"
+      DB_STORAGE_TYPE: "SSD"
+    volumes:
+      - ${DB_DATA_LOCATION}:/var/lib/postgresql/data
+    networks:
+      - immich_internal
+    mem_limit: 2g
+    healthcheck:
+      test:
+        - "CMD-SHELL"
+        - "pg_isready -d $${POSTGRES_DB} -U $${POSTGRES_USER}"
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+networks:
+  homelab_proxy:
+    external: true
+  immich_internal:
+    internal: true

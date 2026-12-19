@@ -1,0 +1,109 @@
+# The Quiet Home Server Handbook — Chapter 6
+# File: companion-repo/06-caddy-https/Caddyfile
+#
+# Tier 2: wildcard TLS for *.home.example.com via outbound-only DNS-01.
+# Two access tiers are enforced per subdomain by source IP:
+#   tailnet_only    100.64.0.0/10 (+ the Docker bridge gateway)
+#   lan_or_tailnet  100.64.0.0/10 + 192.168.1.0/24 (+ bridge gateway)
+# 172.20.0.1 is the gateway of homelab_proxy: every request that
+# originates on the host itself (health probes, curl --resolve to
+# 127.0.0.1) shows up with that source address inside the container.
+# Deploy to: /srv/homelab/stacks/core/Caddyfile
+{
+  email ops@example.com
+  admin 127.0.0.1:2019
+  # Uncomment for the first boot to stay clear of Let's Encrypt rate
+  # limits
+  # while you debug DNS; re-comment once TXT validation succeeds in the
+  # logs.
+  # acme_ca https://acme-staging-v02.api.letsencrypt.org/directory
+}
+
+(security_headers) {
+  header {
+    Strict-Transport-Security "max-age=31536000; includeSubDomains"
+    X-Content-Type-Options "nosniff"
+    X-Frame-Options "SAMEORIGIN"
+    Referrer-Policy "strict-origin-when-cross-origin"
+    -Server
+  }
+}
+
+# Strict Tailnet-only guard (RFC 6598 100.64.0.0/10).
+# Drops requests from LAN Wi-Fi guests, IoT devices, and Smart TVs.
+(tailnet_only) {
+  @not_tailnet not remote_ip 100.64.0.0/10 172.20.0.1
+  abort @not_tailnet
+}
+
+# LAN + Tailnet guard for household apps and living-room Smart TVs.
+(lan_or_tailnet) {
+  @not_private not remote_ip 100.64.0.0/10 192.168.1.0/24 172.20.0.1
+  abort @not_private
+}
+
+*.home.example.com {
+  tls {
+    dns cloudflare {env.CF_API_TOKEN}
+    resolvers 1.1.1.1 8.8.8.8
+  }
+
+  import security_headers
+
+  # One access-log line per request including remote_ip. Use it to prove
+  # the
+  # guards above see real client addresses (Chapter 6, Pitfall 3).
+  log {
+    output stdout
+    format console
+  }
+
+  # --- Tier A: strict Tailnet-only endpoints (100.64.0.0/10) ---
+  @vault host vault.home.example.com
+  handle @vault {
+    import tailnet_only
+    reverse_proxy vaultwarden:80
+  }
+
+  @metrics host metrics.home.example.com
+  handle @metrics {
+    import tailnet_only
+    reverse_proxy beszel:8090
+  }
+
+  # --- Tier B: Tailnet + home LAN endpoints (192.168.1.0/24) ---
+  @media host media.home.example.com
+  handle @media {
+    import lan_or_tailnet
+    reverse_proxy jellyfin:8096
+  }
+
+  @photos host photos.home.example.com
+  handle @photos {
+    import lan_or_tailnet
+    reverse_proxy immich_server:2283
+  }
+
+  @docs host docs.home.example.com
+  handle @docs {
+    import lan_or_tailnet
+    reverse_proxy paperless_webserver:8000
+  }
+
+  @ai host ai.home.example.com
+  handle @ai {
+    import lan_or_tailnet
+    reverse_proxy open_webui:8080
+  }
+
+  @status host status.home.example.com
+  handle @status {
+    import lan_or_tailnet
+    reverse_proxy uptime-kuma:3001
+  }
+
+  # Any unmapped subdomain under the wildcard is dropped silently.
+  handle {
+    abort
+  }
+}

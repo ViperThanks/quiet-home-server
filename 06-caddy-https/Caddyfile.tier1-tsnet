@@ -1,0 +1,66 @@
+# The Quiet Home Server Handbook — Chapter 6
+# File: companion-repo/06-caddy-https/Caddyfile.tier1-tsnet
+#
+# Tier 1: zero-domain HTTPS on the stock caddy:2.11-alpine image.
+# Caddy reads the host tailscaled socket (mounted read-only, long-form
+# bind below) and obtains a trusted Let's Encrypt certificate for the
+# server's .ts.net name automatically.
+# Compose mount (long form, read-only):
+#   - type: bind
+#     source: /var/run/tailscale/tailscaled.sock
+#     target: /var/run/tailscale/tailscaled.sock
+#     read_only: true
+# Deploy to: /srv/homelab/stacks/core/Caddyfile (rename to Caddyfile)
+{
+  admin 127.0.0.1:2019
+}
+
+(security_headers) {
+  header {
+    Strict-Transport-Security "max-age=31536000"
+    X-Content-Type-Options "nosniff"
+    X-Frame-Options "SAMEORIGIN"
+    Referrer-Policy "strict-origin-when-cross-origin"
+    -Server
+  }
+}
+
+# Root origin (:443) goes to Vaultwarden for clean browser-extension and
+# mobile-autofill matching.
+https://quiet-srv.tailnet-example.ts.net {
+  import security_headers
+  reverse_proxy vaultwarden:80
+}
+
+# One dedicated HTTPS port per single-page app: no fragile /subpath
+# rewrites,
+# all sharing the same .ts.net certificate.
+https://quiet-srv.tailnet-example.ts.net:8443 {
+  import security_headers
+  reverse_proxy jellyfin:8096
+}
+
+https://quiet-srv.tailnet-example.ts.net:8444 {
+  import security_headers
+  reverse_proxy immich_server:2283
+}
+
+https://quiet-srv.tailnet-example.ts.net:8445 {
+  import security_headers
+  reverse_proxy paperless_webserver:8000
+}
+
+https://quiet-srv.tailnet-example.ts.net:8446 {
+  import security_headers
+  reverse_proxy open_webui:8080
+}
+
+https://quiet-srv.tailnet-example.ts.net:8447 {
+  import security_headers
+  reverse_proxy uptime-kuma:3001
+}
+
+https://quiet-srv.tailnet-example.ts.net:8448 {
+  import security_headers
+  reverse_proxy beszel:8090
+}

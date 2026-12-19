@@ -1,0 +1,73 @@
+name: webapp-demo
+
+services:
+  db:
+    image: postgres:16.6-alpine
+    container_name: webapp_db
+    restart: unless-stopped
+    user: "${PUID:-1000}:${PGID:-1000}"
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      TZ: "${TZ:-UTC}"
+      POSTGRES_USER: "${DB_USER:-appuser}"
+      POSTGRES_DB: "${DB_NAME:-appdb}"
+      POSTGRES_PASSWORD: "${DB_PASSWORD:?Set DB_PASSWORD in .env}"
+    volumes:
+      - "${APPDATA_ROOT}/webapp-demo/pgdata:/var/lib/postgresql/data"
+    networks:
+      - backend
+    healthcheck:
+      test:
+        - "CMD-SHELL"
+        - "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    mem_limit: 512m
+    pids_limit: 200
+
+  app:
+    image: ghcr.io/example/webapp:1.14.2
+    container_name: webapp_server
+    restart: unless-stopped
+    user: "${PUID:-1000}:${PGID:-1000}"
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      TZ: "${TZ:-UTC}"
+      DB_HOST: "db"
+      DB_PORT: "5432"
+      DB_USER: "${DB_USER:-appuser}"
+      DB_NAME: "${DB_NAME:-appdb}"
+      DB_PASSWORD: "${DB_PASSWORD:?Set DB_PASSWORD in .env}"
+    # Bind strictly to loopback (or 100.64.0.10); NEVER publish 0.0.0.0
+    ports:
+      - "127.0.0.1:8085:8080"
+    volumes:
+      - "${APPDATA_ROOT}/webapp-demo/config:/app/config"
+      - "${TANK_ROOT}/media:/data/media:ro"
+    networks:
+      - homelab_proxy
+      - backend
+    healthcheck:
+      # Always probe 127.0.0.1, never localhost (avoids Alpine ::1 trap)
+      test:
+        - "CMD-SHELL"
+        - "wget -qO- http://127.0.0.1:8080/health >/dev/null || exit 1"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    mem_limit: 512m
+    pids_limit: 200
+
+networks:
+  homelab_proxy:
+    external: true
+  backend:
+    internal: true
