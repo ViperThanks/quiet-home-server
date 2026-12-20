@@ -113,6 +113,9 @@ done && echo "compose OK"; cd - >/dev/null; rm -rf "$tmp"
 caddy validate --adapter caddyfile --config 06-caddy-https/Caddyfile.tier1-tsnet
 ```
 
+The same checks (plus placeholder and privacy audits) run automatically on
+every push and pull request through [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
+
 ## What Is Where (Chapter → Directory Map)
 
 | Chapter | Directory | Deploy target on the host | What you get |

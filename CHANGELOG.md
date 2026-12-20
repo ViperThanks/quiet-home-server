@@ -4,6 +4,19 @@ Newest first. Each entry names the file, what changed, and whether a
 database schema or any manual step is involved. The book's procedures do
 not change when a pin moves; read the note before you bump a tag.
 
+## [Unreleased]
+
+### Repository
+
+- Added `.github/workflows/ci.yml`: every push and pull request now runs the
+  README's verification automatically — YAML / JSON-with-comments / `bash -n` /
+  plist parsing, `docker compose config` on every Compose stack, `caddy validate`
+  for both Caddyfiles (Tier 1 on the stock `caddy:2-alpine` image, Tier 2 on the
+  DNS-01 image built from `06-caddy-https/Dockerfile`), plus placeholder and
+  privacy audits over every file. No database schema or manual step is
+  involved; the commands are the same ones listed under *Verify the Repository
+  Before You Deploy* in the README.
+
 ## [1.0.0] — 2026-12 — First edition
 
 Initial release matching the first edition of *The Quiet Home Server

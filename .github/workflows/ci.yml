@@ -1,0 +1,227 @@
+name: CI
+
+# Verifies the companion repository the same way the README tells readers to:
+# every file parses, every Compose stack renders with `docker compose config`,
+# both Caddyfiles pass `caddy validate`, and nothing unfinished or private
+# (placeholders, personal paths, undocumented addresses, credentials) ships.
+# Runs on ubuntu-latest; the same steps replay verbatim inside a local
+# python:3.12-slim container (Docker CLI + compose plugin mounted in).
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CADDY_IMAGE: caddy:2-alpine
+  CADDY_DNS_IMAGE: qhs-ci-caddy-dns:local
+
+jobs:
+  verify:
+    name: Syntax, Compose, Caddy, placeholders & privacy
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install PyYAML
+        run: python3 -m pip install --no-cache-dir pyyaml
+
+      - name: Syntax gate (YAML, JSON with comments, bash -n, launchd plist)
+        run: |
+          python3 - <<'PY'
+          import json, plistlib, re, subprocess, sys
+          from pathlib import Path
+          import yaml
+
+          root = Path(".").resolve()
+          files = sorted(p for p in root.rglob("*") if p.is_file() and ".git" not in p.parts)
+          failures = 0
+          checked = 0
+
+          def report(path, ok, detail=""):
+              global failures, checked
+              checked += 1
+              if not ok:
+                  failures += 1
+              print(f"[{'PASS' if ok else 'FAIL'}] {path.relative_to(root)}{(' -> ' + detail) if detail and not ok else ''}")
+
+          for path in files:
+              rel = path.relative_to(root).as_posix()
+              if path.name.startswith("."):
+                  continue
+              text = path.read_text(encoding="utf-8")
+              if path.suffix in (".yml", ".yaml"):
+                  try:
+                      doc = yaml.safe_load(text)
+                      report(path, isinstance(doc, dict), "top level is not a mapping" if not isinstance(doc, dict) else "")
+                      name = path.name
+                      if name.startswith("docker-compose") and isinstance(doc, dict):
+                          report(path, "version" not in doc, "obsolete 'version:' key (Compose v2 spec)")
+                          report(path, bool(doc.get("services")), "no services defined")
+                  except yaml.YAMLError as exc:
+                      report(path, False, str(exc).splitlines()[0])
+              elif path.suffix == ".hujson":
+                  stripped = re.sub(r",(\s*[}\]])", r"\1", re.sub(r"//[^\n]*", "", text))
+                  try:
+                      doc = json.loads(stripped)
+                      report(path, "acls" in doc and "tagOwners" in doc, "missing 'acls' or 'tagOwners'")
+                  except json.JSONDecodeError as exc:
+                      report(path, False, str(exc))
+              elif path.suffix == ".json":
+                  try:
+                      json.loads(text)
+                      report(path, True)
+                  except json.JSONDecodeError as exc:
+                      report(path, False, str(exc))
+              elif path.suffix == ".sh":
+                  proc = subprocess.run(["bash", "-n", str(path)], capture_output=True, text=True)
+                  report(path, proc.returncode == 0, proc.stderr.strip())
+              elif path.suffix == ".plist":
+                  try:
+                      with path.open("rb") as fh:
+                          plistlib.load(fh)
+                      report(path, True)
+                  except Exception as exc:  # plistlib raises several MalformedPlistException subclasses / ValueError
+                      report(path, False, f"{exc.__class__.__name__}: {exc}")
+              elif path.name == "Dockerfile":
+                  froms = re.findall(r"^FROM\s+(\S+)", text, re.MULTILINE)
+                  report(path, len(froms) >= 2 and "COPY --from=" in text, "expected a multi-stage build (>= 2 FROM, COPY --from=)")
+
+          print(f"\n{checked} syntax check(s), {checked - failures} passed, {failures} failed")
+          sys.exit(1 if failures or checked == 0 else 0)
+          PY
+
+      - name: docker compose config on every Compose stack (scratch copy, .env from .env.example)
+        run: |
+          set -euo pipefail
+          scratch="$(mktemp -d)"
+          cp -R . "$scratch/repo"
+          mapfile -t stacks < <(cd "$scratch/repo" && find . -type f \( -name 'docker-compose*.yml' -o -name 'docker-compose*.yaml' -o -name 'compose*.yml' -o -name 'compose*.yaml' \) | sort)
+          [ "${#stacks[@]}" -gt 0 ] || { echo "no Compose files found"; exit 1; }
+          docker compose version
+          for f in "${stacks[@]}"; do
+            dir="$(dirname "$f")"
+            if [ -f "$scratch/repo/$dir/.env.example" ]; then cp "$scratch/repo/$dir/.env.example" "$scratch/repo/$dir/.env"; fi
+            (cd "$scratch/repo" && docker compose -f "$f" config --quiet) || { echo "FAILED: $f"; exit 1; }
+            services="$(cd "$scratch/repo" && docker compose -f "$f" config --services | tr '\n' ' ')"
+            echo "[PASS] $f -> services: $services"
+          done
+          echo "compose OK: ${#stacks[@]} stack(s)"
+          rm -rf "$scratch"
+
+      - name: Caddy validate (Tier 1 on stock image, Tier 2 on the DNS-01 image built from the repo Dockerfile)
+        run: |
+          set -euo pipefail
+          docker pull "$CADDY_IMAGE"
+          docker run --rm "$CADDY_IMAGE" caddy version
+          echo "== Tier 1: Caddyfile.tier1-tsnet (stock $CADDY_IMAGE)"
+          docker run --rm -v "$GITHUB_WORKSPACE/06-caddy-https:/srv:ro" -w /srv "$CADDY_IMAGE" \
+            caddy validate --adapter caddyfile --config /srv/Caddyfile.tier1-tsnet
+          echo "== Tier 2: Caddyfile (DNS-01 plugin compiled in by 06-caddy-https/Dockerfile)"
+          docker build -t "$CADDY_DNS_IMAGE" "$GITHUB_WORKSPACE/06-caddy-https"
+          docker run --rm "$CADDY_DNS_IMAGE" caddy version
+          docker run --rm "$CADDY_DNS_IMAGE" caddy list-modules | grep -E '^dns\.providers\.cloudflare$'
+          # The DNS plugin provisions the Cloudflare provider during `validate` and rejects tokens shorter
+          # than a real 40-character API token, so the stand-in must be exactly that long (never a secret).
+          docker run --rm -e CF_API_TOKEN=CHANGE_ME_CF_DNS_TOKEN_00000000000000000 -v "$GITHUB_WORKSPACE/06-caddy-https:/srv:ro" -w /srv "$CADDY_DNS_IMAGE" \
+            caddy validate --adapter caddyfile --config /srv/Caddyfile
+          docker image rm "$CADDY_DNS_IMAGE" >/dev/null
+          echo "caddy OK: 2/2 Caddyfiles valid"
+
+      - name: Placeholder audit (no unfinished handle/ASIN/URL/work-in-progress markers, markdown judged as rendered)
+        run: |
+          python3 - <<'PY'
+          import re, sys
+          from pathlib import Path
+
+          root = Path(".")
+          files = sorted(p for p in root.rglob("*") if p.is_file() and ".git" not in p.parts)
+          # [-] / [_] keep these patterns from matching the workflow's own source text.
+          PLACEHOLDERS = {
+              "handle placeholder": r"<your[-]handle>|YOUR[_]HANDLE|GH[_]OWNER",
+              "ASIN placeholder": r"YOUR[_]ASIN",
+              "URL placeholder": r"\bAMAZON[_]BOOK[_]URL\b|\bCREEM[_]CHECKOUT[_]URL\b",
+              "work-in-progress marker": r"\bTO[D]O\b|\bFIX[M]E\b|\bXX[X]\b",
+          }
+          hits = 0
+          for path in files:
+              text = path.read_text(encoding="utf-8")
+              if path.suffix == ".md":
+                  text = re.sub(r"<!--.*?-->", "", text, flags=re.S)   # HTML comments are invisible on GitHub
+              for label, pattern in PLACEHOLDERS.items():
+                  for m in re.finditer(pattern, text):
+                      line = text.count("\n", 0, m.start()) + 1
+                      print(f"[FAIL] {path}:{line}: {label}: {m.group(0)!r}")
+                      hits += 1
+          print(f"placeholder audit: {len(files)} files scanned, {hits} hit(s)")
+          sys.exit(1 if hits else 0)
+          PY
+
+      - name: Privacy audit (allow-list of documented placeholders only; no personal paths, addresses or credentials)
+        run: |
+          python3 - <<'PY'
+          import re, sys
+          from pathlib import Path
+
+          root = Path(".")
+          files = sorted(p for p in root.rglob("*") if p.is_file() and ".git" not in p.parts)
+
+          IPV4 = re.compile(r"\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b")
+          # Loopback / bind-all, public resolvers, the Tailscale MagicDNS constant, Docker's embedded DNS.
+          IPV4_EXACT = {"127.0.0.1", "127.0.0.11", "0.0.0.0", "1.1.1.1", "8.8.8.8", "9.9.9.9", "100.100.100.100"}
+          # Documentation ranges from the README placeholder table: RFC 1918 LAN, RFC 6598 tailnet, Docker bridge.
+          IPV4_PREFIX = ("192.168.1.", "100.64.0.", "172.20.0.")
+
+          PATTERNS = {
+              "macOS home path (only the documented 'ops' user placeholder is allowed)":
+                  r"(?<![\w./-])/Users/(?!ops/)[A-Za-z0-9_.-]+",
+              "Linux home path (only the documented 'ops' user placeholder is allowed)":
+                  r"(?<![\w./-])/home/(?!ops/)[A-Za-z0-9_.-]+",
+              "e-mail outside example.com":
+                  r"[\w.+-]+@(?!example\.com\b)[A-Za-z0-9.-]+\.[A-Za-z]{2,}",
+              "launchd label outside the com.example namespace":
+                  r"<key>Label</key>\s*<string>(?!com\.example\.)[^<]+</string>",
+              "private key material":
+                  r"-----BEGIN [A-Z ]*PRIVATE KEY-----",
+              "GitHub token":
+                  r"\bgh[pousr]_[A-Za-z0-9]{20,}\b",
+              "AWS access key id":
+                  r"\bAKIA[0-9A-Z]{16}\b",
+              "Slack token":
+                  r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b",
+              "Google api key":
+                  r"\bAIza[0-9A-Za-z_-]{35}\b",
+              "live Stripe key":
+                  r"\b[sr]k_live_[0-9A-Za-z]{20,}\b",
+          }
+
+          hits = 0
+          for path in files:
+              text = path.read_text(encoding="utf-8")
+              for label, pattern in PATTERNS.items():
+                  for m in re.finditer(pattern, text):
+                      line = text.count("\n", 0, m.start()) + 1
+                      print(f"[FAIL] {path}:{line}: {label}: {m.group(0)[:80]!r}")
+                      hits += 1
+              for m in IPV4.finditer(text):
+                  ip = m.group(0)
+                  if ip in IPV4_EXACT or ip.startswith(IPV4_PREFIX):
+                      continue
+                  line = text.count("\n", 0, m.start()) + 1
+                  print(f"[FAIL] {path}:{line}: IPv4 literal outside the documented placeholder allow-list: {ip}")
+                  hits += 1
+          print(f"privacy audit: {len(files)} files x {len(PATTERNS) + 1} pattern families, {hits} hit(s)")
+          sys.exit(1 if hits else 0)
+          PY
