@@ -35,8 +35,16 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Cache pip
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-pip-${{ hashFiles('.github/workflows/ci.yml') }}
+          restore-keys: |
+            ${{ runner.os }}-pip-
+
       - name: Install PyYAML
-        run: python3 -m pip install --no-cache-dir pyyaml
+        run: python3 -m pip install pyyaml
 
       - name: Syntax gate (YAML, JSON with comments, bash -n, launchd plist)
         run: |
@@ -225,3 +233,38 @@ jobs:
           print(f"privacy audit: {len(files)} files x {len(PATTERNS) + 1} pattern families, {hits} hit(s)")
           sys.exit(1 if hits else 0)
           PY
+
+  test:
+    name: Repository smoke tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Cache pip
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-pip-${{ hashFiles('.github/workflows/ci.yml') }}
+          restore-keys: |
+            ${{ runner.os }}-pip-
+
+      - name: Install PyYAML
+        run: python3 -m pip install pyyaml
+
+      - name: Run smoke tests
+        run: python3 -m unittest discover -s tests -v
+
+  privacy-audit:
+    name: Privacy audit (scripts/privacy-audit.sh)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run privacy audit
+        run: ./scripts/privacy-audit.sh
