@@ -16,7 +16,7 @@ The book is available on Amazon in Kindle and paperback editions.
 
 A repository audit on 2026-12-21 found issues that could break a fresh
 deployment or weaken the security baseline. They are fixed on `main` in the
-2026-12-21 errata update (PR #TBD, merged 2026-12-21); pull the latest
+2026-12-21 errata update (PR #2, merged 2026-12-21); pull the latest
 `main` before following the Quick Start below.
 
 | ID | Area | Fix |
