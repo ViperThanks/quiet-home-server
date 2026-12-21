@@ -12,15 +12,38 @@ The book is available on Amazon in Kindle and paperback editions.
 <!-- After the book is live, link the sentence above:
      [available on Amazon](https://www.amazon.com/dp/YOUR_ASIN) in Kindle and paperback editions. -->
 
-All 45 files are sanitized (only RFC-reserved placeholders, never a real
-address, hostname, account, or key) and machine-validated: YAML and JSON
+All 45 handbook files are sanitized (only RFC-reserved placeholders, never a
+real address, hostname, account, or key) and machine-validated: YAML and JSON
 parse, every Compose file passes `docker compose config`, every shell
 script passes `bash -n`, the Caddyfiles pass `caddy validate`, the launchd
 plist passes `plutil -lint`.
 
 ---
 
-## Quick Start (Track A — Linux Mini PC)
+## Quick Start
+
+From a clone of this repository, the repository checks take three commands.
+They need Python 3 (for an isolated test environment) and no Docker daemon,
+host changes, or secrets:
+
+```bash
+# Install
+python3 -m venv .venv && .venv/bin/python -m pip install --no-cache-dir pyyaml
+
+# Run
+./scripts/privacy-audit.sh
+
+# Test
+.venv/bin/python -m unittest discover -s tests -v
+```
+
+The audit prints `privacy audit: ... 0 hit(s)` and exits `0`; the tests print
+`OK`. For the full syntax, Compose, and Caddy verification see *Verify the
+Repository Before You Deploy* below.
+
+---
+
+## Deploy the Stacks (Track A — Linux Mini PC)
 
 Run these from a clone of this repository on the server, in order. Steps
 0–2 assume the host is prepared as described in Chapters 2–3 of the book.
