@@ -30,12 +30,25 @@ deployment or weaken the security baseline. They are fixed on `main` in the
 | R-07 | sshd drop-in ordering | The drop-in is installed as `00-homelab.conf` so `50-cloud-init.conf` cannot take precedence |
 | R-08 | Tier-1 edge | Added `docker-compose.tier1.yml` with a stock Caddy image, 8443-8448 published only on `HOST_TAILSCALE_IP`, the tailscaled socket mount, and no Cloudflare token; LAN access is limited to `lan_or_tailnet` apps |
 | B-01 | Tier-1 source guard | `Caddyfile.tier1-tsnet` now imports `tailnet_only` / `lan_or_tailnet` on every site (443/8448 tailnet-only), and `docker-compose.tier1.yml` binds all ports to `HOST_TAILSCALE_IP` (PR #2, merged 2026-12-21) |
+| E-01 | 书稿对齐：Tier-1 默认仅走 Tailnet | 书稿第 5 章 §5.6、第 6 章 §6.1–§6.2 与 §6.5、第 7 章 §7.2 描述的是含局域网访问的 Tier-1 用法；配套仓库默认收紧为 `docker-compose.tier1.yml` 端口绑定 `HOST_TAILSCALE_IP`、`Caddyfile.tier1-tsnet` 全站点带 `tailnet_only`/`lan_or_tailnet` 守卫。需要局域网暴露时按下方说明改回 `HOST_LAN_IP` 并自担风险（PR #2 之后，2026-12-21） |
 | R-09 | Backup/restore failures | Backup and restore drills fail non-zero when Docker or a PostgreSQL dump is missing; the bootstrap adds the operator to the `docker` group |
 | R-10 | Upgrade rollback | A failed image pull restores the previous `.env` tag before exiting |
 | R-11 | Backup lock | The backup lock moved from `/tmp` to `${HOMELAB_ROOT}/appdata/.restic.lock` |
 | R-12 | Support links | Removed the 404 Discussions link and direct setup questions to Issues |
 | R-13 | File headers | Missing handbook chapter/path headers were added and the README wording now matches the JSON exception |
 | R-14 | CI depth | CI carries Chinese explanation comments, runs ShellCheck on every shell script, and tests the secret gate |
+
+### Tier-1 默认仅走 Tailnet（书稿对齐，2026-12-21）
+
+书稿第 5 章 §5.6、第 6 章 §6.1–§6.2 与 §6.5、第 7 章 §7.2 描述的是含局域网访问的 Tier-1 用法（第 6 章 §6.2 的 `docker run -p 443:443 -p 8443-8448:8443-8448` 未限定宿主监听地址，且原 Tier-1 `Caddyfile` 没有来源守卫）。配套仓库从本勘误起**默认只走 Tailnet**：`docker-compose.tier1.yml` 将 443 与 8443–8448 全部绑定到 `HOST_TAILSCALE_IP`，`Caddyfile.tier1-tsnet` 的 7 个站点均带 `tailnet_only` / `lan_or_tailnet` 守卫（443/8448 为 `tailnet_only`，8443–8447 为 `lan_or_tailnet`）。
+
+如果你确实需要局域网访问（例如第 5 章 §5.6 与第 7 章 §7.2 的电视场景）：
+
+1. 在 `stacks/core/.env` 中把 `HOST_TAILSCALE_IP` 那一行改为 `HOST_LAN_IP=<本机局域网地址>`（或同时保留两行，并把 `HOST_LAN_IP` 写成局域网地址）。
+2. 把 `docker-compose.tier1.yml` 四条 `ports` 前缀 `${HOST_TAILSCALE_IP:?Set HOST_TAILSCALE_IP in .env}` 改为 `${HOST_LAN_IP:?Set HOST_LAN_IP in .env}`，让端口真正监听在局域网地址。
+3. 调整 `Caddyfile` 守卫：8443–8447 已使用 `import lan_or_tailnet`；若也要把 443（Vaultwarden）或 8448（Beszel）暴露给局域网，把对应站点的 `import tailnet_only` 改为 `import lan_or_tailnet`（建议保持 `tailnet_only`）。
+
+这样做会把对应端口暴露给局域网内所有设备并绕过 Tailnet ACL，**风险由读者自行承担**；仅在可信局域网中临时使用，或继续采用书稿第 6 章 §6.3–§6.4 的 Tier-2 `lan_or_tailnet` 方案。
 
 Every handbook file is sanitized (only RFC-reserved placeholders, never a
 real address, hostname, account, or key) and machine-validated: YAML and JSON
