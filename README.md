@@ -12,11 +12,36 @@ The book is available on Amazon in Kindle and paperback editions.
 <!-- After the book is live, link the sentence above:
      [available on Amazon](https://www.amazon.com/dp/YOUR_ASIN) in Kindle and paperback editions. -->
 
-All 45 handbook files are sanitized (only RFC-reserved placeholders, never a
+## Known Issues & Errata (2026-12-21)
+
+A repository audit on 2026-12-21 found issues that could break a fresh
+deployment or weaken the security baseline. They are fixed on `main` in the
+2026-12-21 errata update (PR #2, merged 2026-12-21); pull the latest
+`main` before following the Quick Start below.
+
+| ID | Area | Fix |
+|---|---|---|
+| R-01 | Jellyfin port binding | Jellyfin now consumes `HOST_LAN_IP` from its `.env` instead of a hardcoded LAN IP |
+| R-02 | Directory bootstrap | `init-homelab-dirs.sh` re-runs with sudo on Linux and derives ownership from `HOMELAB_USER` |
+| R-03 | UID 1000 app data | `init-homelab-dirs.sh` pre-creates `appdata/vaultwarden` and `appdata/jellyfin/{config,cache}` |
+| R-04 | Secret hygiene | README Rule 2 now states what `${VAR:?}` really checks, and `scripts/check-secrets.sh` rejects remaining `CHANGE_ME_*` values |
+| R-05 | SSH AllowUsers | The installer rewrites `AllowUsers` to `HOMELAB_USER` instead of always allowing `ops` |
+| R-06 | UID 1000 conflict | The bootstrap detects an existing UID 1000 account before calling `useradd -u 1000` |
+| R-07 | sshd drop-in ordering | The drop-in is installed as `00-homelab.conf` so `50-cloud-init.conf` cannot take precedence |
+| R-08 | Tier-1 edge | Added `docker-compose.tier1.yml` with a stock Caddy image, 8443-8448 published only on `HOST_TAILSCALE_IP`, the tailscaled socket mount, and no Cloudflare token; LAN access is limited to `lan_or_tailnet` apps |
+| B-01 | Tier-1 source guard | `Caddyfile.tier1-tsnet` now imports `tailnet_only` / `lan_or_tailnet` on every site (443/8448 tailnet-only), and `docker-compose.tier1.yml` binds all ports to `HOST_TAILSCALE_IP` (PR #2, merged 2026-12-21) |
+| R-09 | Backup/restore failures | Backup and restore drills fail non-zero when Docker or a PostgreSQL dump is missing; the bootstrap adds the operator to the `docker` group |
+| R-10 | Upgrade rollback | A failed image pull restores the previous `.env` tag before exiting |
+| R-11 | Backup lock | The backup lock moved from `/tmp` to `${HOMELAB_ROOT}/appdata/.restic.lock` |
+| R-12 | Support links | Removed the 404 Discussions link and direct setup questions to Issues |
+| R-13 | File headers | Missing handbook chapter/path headers were added and the README wording now matches the JSON exception |
+| R-14 | CI depth | CI carries Chinese explanation comments, runs ShellCheck on every shell script, and tests the secret gate |
+
+Every handbook file is sanitized (only RFC-reserved placeholders, never a
 real address, hostname, account, or key) and machine-validated: YAML and JSON
 parse, every Compose file passes `docker compose config`, every shell
-script passes `bash -n`, the Caddyfiles pass `caddy validate`, the launchd
-plist passes `plutil -lint`.
+script passes `bash -n` and ShellCheck, the Caddyfiles pass `caddy validate`,
+the launchd plist passes `plutil -lint`.
 
 ---
 
@@ -51,7 +76,7 @@ Run these from a clone of this repository on the server, in order. Steps
 ```bash
 # 0. Prepare the host (Chapter 2) and storage (Chapter 3) scripts first.
 sudo HOMELAB_USER=ops bash 02-host-bootstrap/linux-headless-harden.sh
-bash 03-storage-layout/init-homelab-dirs.sh
+sudo HOMELAB_USER=ops TARGET_UID=1000 TARGET_GID=1000 bash 03-storage-layout/init-homelab-dirs.sh
 install -m 0755 03-storage-layout/verify-mounts.sh /srv/homelab/scripts/
 bash /srv/homelab/scripts/verify-mounts.sh
 
@@ -73,12 +98,18 @@ cp 08-local-ai/docker-compose.linux.yml /srv/homelab/stacks/local-ai/docker-comp
 cp 08-local-ai/ollama-env-tuning.conf 08-local-ai/.env.example /srv/homelab/stacks/local-ai/
 cp 09-observability/docker-compose.yml 09-observability/.env.example /srv/homelab/stacks/observability/
 install -m 0755 09-observability/stack-health-check.sh \
-  09-observability/safe-upgrade-rollback.sh /srv/homelab/scripts/
+  09-observability/safe-upgrade-rollback.sh scripts/check-secrets.sh /srv/homelab/scripts/
 # In every stack directory:
 #   cp .env.example .env && chmod 600 .env   (edit every CHANGE_ME_* value)
+# Edge flavor (choose one in /srv/homelab/stacks/core/):
+#   Tier 2 (default, wildcard domain): docker-compose.yml + Caddyfile (needs CF_API_TOKEN)
+#   Tier 1 (.ts.net, stock Caddy): set HOST_TAILSCALE_IP in core/.env, cp Caddyfile.tier1-tsnet Caddyfile,
+#     and remove/replace the unused CF_API_TOKEN line so the secret gate passes; then use -f docker-compose.tier1.yml
 
-# 3. Build and start the edge, then the app stacks, then observability.
+# 3. Refuse placeholders, then build and start the edge, app stacks, observability.
+bash /srv/homelab/scripts/check-secrets.sh /srv/homelab/stacks
 (cd /srv/homelab/stacks/core && docker compose up -d --build)
+# Tier 1 instead: (cd /srv/homelab/stacks/core && docker compose -f docker-compose.tier1.yml up -d)
 for stack in jellyfin immich vaultwarden paperless-ngx local-ai observability; do
   (cd "/srv/homelab/stacks/${stack}" && docker compose up -d)
 done
@@ -144,20 +175,22 @@ every push and pull request through [`.github/workflows/ci.yml`](.github/workflo
 | Chapter | Directory | Deploy target on the host | What you get |
 |---|---|---|---|
 | 1 | `01-tco-worksheet/` | — | 3-year wall-wattage electricity and SaaS payback worksheet |
-| 2 | `02-host-bootstrap/` | `~/.ssh/authorized_keys`, `/etc/ssh/sshd_config.d/99-homelab.conf` | Headless hardening, power-loss auto-boot, sleep prevention, UPS shutdown |
+| 2 | `02-host-bootstrap/` | `~/.ssh/authorized_keys`, `/etc/ssh/sshd_config.d/00-homelab.conf` | Headless hardening, power-loss auto-boot, sleep prevention, UPS shutdown |
 | 3 | `03-storage-layout/` | `/etc/fstab`, `/etc/samba/smb.conf`, `/mnt/tank` | UUID mounts, three-tier directory bootstrap, SMB/Time Machine share, mount guard |
 | 4 | `04-compose-foundation/` | `/etc/docker/daemon.json`, per-stack `.env` | Compose v2 template with healthchecks, log caps, secret hygiene |
 | 5 | `05-tailscale-network/` | Mesh admin console ACL editor | Least-privilege ACL policy, direct-connection and Split-DNS verifier |
-| 6 | `06-caddy-https/` | `/srv/homelab/stacks/core/` | Tier-1 `.ts.net` Caddyfile, Tier-2 DNS-01 `Dockerfile` + wildcard `Caddyfile` + compose |
+| 6 | `06-caddy-https/` | `/srv/homelab/stacks/core/` | Choose one edge: Tier-1 `.ts.net` Caddyfile + `docker-compose.tier1.yml`, or Tier-2 DNS-01 `Dockerfile` + wildcard `Caddyfile` + `docker-compose.yml` |
 | 7 | `07-daily-stack/` | `/srv/homelab/stacks/{jellyfin,immich,vaultwarden,paperless-ngx}/` | Production stacks for media, photos, passwords, documents |
 | 8 | `08-local-ai/` | `/srv/homelab/stacks/local-ai/` | Ollama + Open WebUI, memory-ceiling tuning (Linux and macOS variants) |
 | 9 | `09-observability/` | `/srv/homelab/stacks/observability/` | Uptime Kuma + Beszel, schema-aware upgrade/rollback, whole-lab health check |
 | 10 | `10-backups-dr/` | `/srv/homelab/scripts/`, `secrets/restic.env`, systemd timer / launchd plist | Quiesced DB dumps, dual-target encrypted Restic backup, restore fire drill, recovery card |
 
-Every file opens with two comment lines naming its chapter and its path in
-this repository (`# File: companion-repo/<directory>/<file>`), exactly as
-the book reproduces it. If a line wraps on your e-reader, download the file
-instead of retyping it.
+Every handbook file that supports comments (all files under `01-` through
+`10-` except the plain-JSON `04-compose-foundation/daemon.json`) opens with
+two comment lines naming its chapter and its path in this repository
+(`# File: companion-repo/<directory>/<file>`), after a shebang or XML
+declaration where one is required, exactly as the book reproduces it. If a
+line wraps on your e-reader, download the file instead of retyping it.
 
 ## Two Hardware Tracks
 
@@ -194,8 +227,12 @@ real address, hostname, account, or key.
 ## Secret Hygiene Rules
 
 1. `cp .env.example .env && chmod 600 .env` in every stack; `.env` is never committed.
-2. Required variables use the `${VAR:?message}` form, so `docker compose up`
-   refuses to start with a placeholder still in place.
+2. Required variables use the `${VAR:?message}` form, which only rejects an
+   unset or empty variable; it does not detect placeholder values. Before the
+   first `docker compose up`, run
+   `bash /srv/homelab/scripts/check-secrets.sh /srv/homelab/stacks` (from
+   `scripts/check-secrets.sh`): it exits non-zero while any `.env` still
+   contains a `CHANGE_ME_*` value, and CI self-tests that gate.
 3. Values containing `$` (Argon2 hashes in `vaultwarden/.env`) stay single-quoted.
 4. The Restic repository password and cloud keys are kept **outside** the server
    (printed recovery card, `10-backups-dr/emergency-recovery-card-template.md`).
@@ -219,9 +256,9 @@ does; read the release note before you bump a tag.
 
 - Bug in a file here? Open an [Issue](../../issues/new/choose) with the
   chapter number and the exact command you ran.
-- Question about your setup? Ask in
-  [Discussions](../../discussions). Please redact domains, IP addresses,
-  and keys before posting.
+- Question about your setup? Open an [Issue](../../issues/new/choose) with
+  the feature-request template and the details of your setup. Please redact
+  domains, IP addresses, and keys before posting.
 - Found a typo in the book? Issues are fine for those too; they are
   collected into the changelog.
 

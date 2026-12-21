@@ -6,6 +6,23 @@ not change when a pin moves; read the note before you bump a tag.
 
 ## [Unreleased]
 
+### Audit fixes (2026-12-21)
+
+- Fixed the 2026-12 R1 audit items R-01 through R-14: Jellyfin now reads
+  `HOST_LAN_IP` from its `.env`; Linux directory bootstrap re-runs with sudo
+  and pre-creates UID 1000 appdata directories; README Rule 2 matches the real
+  `${VAR:?}` behavior and `scripts/check-secrets.sh` rejects remaining
+  `CHANGE_ME_*` values; the sshd drop-in is installed as `00-homelab.conf`
+  with `AllowUsers` rewritten to `HOMELAB_USER`; the bootstrap detects UID
+  1000 conflicts and adds the operator to the `docker` group; Tier 1 gains
+  `06-caddy-https/docker-compose.tier1.yml`; backup/restore drills fail
+  non-zero on Docker or PostgreSQL dump failures; failed upgrades restore
+  the previous `.env`; the backup lock moved under `HOMELAB_ROOT/appdata`;
+  dead Discussions/support links and missing handbook file headers were
+  fixed; CI now runs ShellCheck and self-tests the secret gate. No database
+  schema change and no manual migration step; existing deployments only need
+  to pull `main` and copy the updated stack files.
+
 ### Repository
 
 - Added `.github/workflows/ci.yml`: every push and pull request now runs the

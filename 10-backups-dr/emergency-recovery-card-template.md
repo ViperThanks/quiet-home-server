@@ -1,3 +1,6 @@
+# The Quiet Home Server Handbook — Chapter 10
+# File: companion-repo/10-backups-dr/emergency-recovery-card-template.md
+
 # Emergency Recovery & Zero-Lock-In Exit Card (Print & Seal Offline)
 
 > **CRITICAL RULE**: Print this completed 1-page sheet and store it in a
