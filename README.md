@@ -28,7 +28,8 @@ deployment or weaken the security baseline. They are fixed on `main` in the
 | R-05 | SSH AllowUsers | The installer rewrites `AllowUsers` to `HOMELAB_USER` instead of always allowing `ops` |
 | R-06 | UID 1000 conflict | The bootstrap detects an existing UID 1000 account before calling `useradd -u 1000` |
 | R-07 | sshd drop-in ordering | The drop-in is installed as `00-homelab.conf` so `50-cloud-init.conf` cannot take precedence |
-| R-08 | Tier-1 edge | Added `docker-compose.tier1.yml` with a stock Caddy image, 8443-8448 published, the tailscaled socket mount, and no Cloudflare token |
+| R-08 | Tier-1 edge | Added `docker-compose.tier1.yml` with a stock Caddy image, 8443-8448 published only on `HOST_TAILSCALE_IP`, the tailscaled socket mount, and no Cloudflare token; LAN access is limited to `lan_or_tailnet` apps |
+| B-01 | Tier-1 source guard | `Caddyfile.tier1-tsnet` now imports `tailnet_only` / `lan_or_tailnet` on every site (443/8448 tailnet-only), and `docker-compose.tier1.yml` binds all ports to `HOST_TAILSCALE_IP` (PR #2, merged 2026-12-21) |
 | R-09 | Backup/restore failures | Backup and restore drills fail non-zero when Docker or a PostgreSQL dump is missing; the bootstrap adds the operator to the `docker` group |
 | R-10 | Upgrade rollback | A failed image pull restores the previous `.env` tag before exiting |
 | R-11 | Backup lock | The backup lock moved from `/tmp` to `${HOMELAB_ROOT}/appdata/.restic.lock` |
@@ -102,7 +103,8 @@ install -m 0755 09-observability/stack-health-check.sh \
 #   cp .env.example .env && chmod 600 .env   (edit every CHANGE_ME_* value)
 # Edge flavor (choose one in /srv/homelab/stacks/core/):
 #   Tier 2 (default, wildcard domain): docker-compose.yml + Caddyfile (needs CF_API_TOKEN)
-#   Tier 1 (.ts.net, stock Caddy): cp Caddyfile.tier1-tsnet Caddyfile, then use -f docker-compose.tier1.yml
+#   Tier 1 (.ts.net, stock Caddy): set HOST_TAILSCALE_IP in core/.env, cp Caddyfile.tier1-tsnet Caddyfile,
+#     and remove/replace the unused CF_API_TOKEN line so the secret gate passes; then use -f docker-compose.tier1.yml
 
 # 3. Refuse placeholders, then build and start the edge, app stacks, observability.
 bash /srv/homelab/scripts/check-secrets.sh /srv/homelab/stacks

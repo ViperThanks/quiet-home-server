@@ -9,7 +9,8 @@ set -euo pipefail
 
 HOMELAB_ROOT="${HOMELAB_ROOT:-/srv/homelab}"
 ENV_FILE="${HOMELAB_ROOT}/secrets/restic.env"
-DRILL_DIR="${DRILL_DIR:-/tmp/restore-drill}"
+DRILL_ROOT="/tmp"
+DRILL_DIR="${DRILL_DIR-${DRILL_ROOT}/restore-drill}"
 DRILL_CTR="restore_drill_vw"
 DRILL_PORT="18080"
 
@@ -17,8 +18,46 @@ log() {
   printf '[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*"
 }
 
+# 中文注释：DRILL_DIR 会直接进入 rm -rf；先拒绝空值、/、含 .. 的相对路径，
+# 再把已存在的祖先目录解析成真实路径，确保最终路径严格位于 /tmp 之下。
+resolve_drill_dir() {
+  local candidate="$1"
+  if [[ -z "${candidate}" || "${candidate}" == "/" ]]; then
+    return 1
+  fi
+  case "/${candidate}/" in
+    *"/../"*) return 1 ;;
+  esac
+  if [[ "${candidate}" != /* ]]; then
+    return 1
+  fi
+
+  local probe="${candidate}"
+  local suffix=""
+  while [[ ! -e "${probe}" && "${probe}" != "/" ]]; do
+    suffix="/$(basename "${probe}")${suffix}"
+    probe="$(dirname "${probe}")"
+  done
+  local real_probe real_root canonical
+  real_probe="$(cd "${probe}" 2>/dev/null && pwd -P)" || return 1
+  real_root="$(cd "${DRILL_ROOT}" 2>/dev/null && pwd -P)" || return 1
+  canonical="${real_probe}${suffix}"
+  case "${canonical}" in
+    "${real_root}/"*) ;;
+    *) return 1 ;;
+  esac
+  printf '%s\n' "${canonical}"
+}
+
+if ! RESOLVED_DRILL_DIR="$(resolve_drill_dir "${DRILL_DIR}")"; then
+  printf 'ERROR: DRILL_DIR must be an absolute path under %s without .. (got %q)\n' \
+    "${DRILL_ROOT}" "${DRILL_DIR}" >&2
+  exit 1
+fi
+DRILL_DIR="${RESOLVED_DRILL_DIR}"
+
 cleanup_drill() {
-  log "Removing isolated test container and /tmp/restore-drill..."
+  log "Removing isolated test container and ${DRILL_DIR}..."
   docker rm -f "$DRILL_CTR" >/dev/null 2>&1 || true
   rm -rf "$DRILL_DIR"
   log "Cleanup complete. Production containers were never touched."
@@ -116,11 +155,13 @@ run_drill() {
   log "When finished verifying, run: ./restore-drill.sh cleanup"
 }
 
-case "${1:-run}" in
-  run)     run_drill "${2:-remote}" ;;
-  cleanup) cleanup_drill ;;
-  *)
-    printf 'Usage: %s [run [local|remote] | cleanup]\n' "$0" >&2
-    exit 1
-    ;;
-esac
+if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
+  case "${1:-run}" in
+    run)     run_drill "${2:-remote}" ;;
+    cleanup) cleanup_drill ;;
+    *)
+      printf 'Usage: %s [run [local|remote] | cleanup]\n' "$0" >&2
+      exit 1
+      ;;
+  esac
+fi

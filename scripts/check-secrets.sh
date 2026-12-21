@@ -5,6 +5,8 @@
 # contains a CHANGE_ME placeholder. Commented lines are ignored.
 #
 # Usage: scripts/check-secrets.sh [stack_root]
+# 中文：部署前守卫——任一 stack 的 .env 仍含 CHANGE_ME 即拒绝；注释行忽略；
+# 找不到 .env 视为配置错误（exit 2）；根目录不存在同样 exit 2。
 set -euo pipefail
 
 STACK_ROOT="${1:-/srv/homelab/stacks}"

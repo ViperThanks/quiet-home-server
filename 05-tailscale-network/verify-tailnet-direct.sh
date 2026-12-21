@@ -22,6 +22,7 @@ printf "==> [2/4] Running NAT traversal & UDP check (netcheck)...\n"
 NETCHECK_OUT="$(tailscale netcheck 2>&1 || true)"
 printf "%s\n" "${NETCHECK_OUT}" \
   | grep -E "UDP|IPv4|Nearest DERP" || true
+# 中文：here-string 替代管道，避免 pipefail 下 grep -q 的竞态告警。
 if ! grep -q "UDP: true" <<< "${NETCHECK_OUT}"; then
   printf "WARN: Local network blocks outbound UDP; DERP relay likely.\n"
 fi
@@ -33,6 +34,7 @@ PING_OUT="$(tailscale ping --c 5 --until-direct "${SERVER_TS_IP}" 2>&1 \
   || true)"
 printf "%s\n" "${PING_OUT}"
 
+# 中文：here-string 替代管道，避免 pipefail 下 grep -q 的竞态告警。
 if grep -q "via [0-9]" <<< "${PING_OUT}"; then
   printf "    OK: Direct peer-to-peer UDP tunnel established!\n\n"
 elif grep -q "is local" <<< "${PING_OUT}"; then

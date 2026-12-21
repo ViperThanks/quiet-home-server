@@ -84,6 +84,7 @@ for compose in "${STACKS_DIR}"/*/docker-compose.yml; do
     svc="$(json_field "$line" Service)"
     state="$(json_field "$line" State)"
     status="$(json_field "$line" Status)"
+    # 中文：here-string 替代管道，避免 pipefail 下 grep -q 的竞态告警。
     if [ "$state" = "running" ] && \
       ! grep -qiE 'unhealthy|starting' <<< "$status"; then
       running=$((running + 1))

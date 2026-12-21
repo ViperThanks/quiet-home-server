@@ -7,6 +7,7 @@ bash 脚本指向临时 PATH 下的假命令执行，确保修复在 CI（ubuntu
 """
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import textwrap
@@ -115,7 +116,9 @@ class ComposeAndSecretGateTests(unittest.TestCase):
             stack.mkdir(parents=True)
             env_file = stack / ".env"
             env_file.write_text(
-                "# CHANGE_ME_NOTE is only a comment\nDB_PASSWORD=CHANGE_ME_DB_PASS\n",
+                "# CHANGE_ME_NOTE is only a comment\n"
+                "# DB_PASSWORD=CHANGE_ME_OLD_VALUE\n"
+                "DB_PASSWORD=CHANGE_ME_DB_PASS\n",
                 encoding="utf-8",
             )
             failed = run_command(["bash", script, stack_root])
@@ -124,7 +127,9 @@ class ComposeAndSecretGateTests(unittest.TestCase):
             self.assertIn("placeholder", failed.stderr)
 
             env_file.write_text(
-                "# CHANGE_ME_NOTE is only a comment\nDB_PASSWORD=cleanvalue\n",
+                "# CHANGE_ME_NOTE is only a comment\n"
+                "# DB_PASSWORD=CHANGE_ME_OLD_VALUE\n"
+                "DB_PASSWORD=cleanvalue\n",
                 encoding="utf-8",
             )
             passed = run_command(["bash", script, stack_root])
@@ -159,9 +164,27 @@ class ComposeAndSecretGateTests(unittest.TestCase):
         self.assertEqual(caddy["image"], "caddy:2.11-alpine")
         self.assertNotIn("build", caddy)
         self.assertNotIn("CF_API_TOKEN", text)
-        self.assertIn("443:443", caddy["ports"])
-        self.assertIn("8443-8448:8443-8448", caddy["ports"])
-        self.assertIn("8443-8448:8443-8448/udp", caddy["ports"])
+        host_var = "${HOST_TAILSCALE_IP:?Set HOST_TAILSCALE_IP in .env}"
+        self.assertEqual(
+            caddy["ports"],
+            [
+                f"{host_var}:443:443",
+                f"{host_var}:443:443/udp",
+                f"{host_var}:8443-8448:8443-8448",
+                f"{host_var}:8443-8448:8443-8448/udp",
+            ],
+        )
+        for port in caddy["ports"]:
+            self.assertIn(host_var, str(port))
+        caddyfile = (
+            ROOT / "06-caddy-https" / "Caddyfile.tier1-tsnet"
+        ).read_text(encoding="utf-8")
+        self.assertIn("import tailnet_only", caddyfile)
+        self.assertIn("import lan_or_tailnet", caddyfile)
+        env_example = (
+            ROOT / "06-caddy-https" / ".env.example"
+        ).read_text(encoding="utf-8")
+        self.assertRegex(env_example, r"(?m)^HOST_TAILSCALE_IP=100\.64\.0\.10$")
 
         socket_mounts = [
             volume
@@ -532,7 +555,8 @@ class BackupRestoreUpgradeTests(unittest.TestCase):
         write_fake_bin(fake_bin, "sqlite3", 'printf "ok\\n"')
         write_fake_bin(fake_bin, "curl", "exit 0")
         write_fake_bin(fake_bin, "sleep", "exit 0")
-        drill_dir = tmp_path / "restore-drill"
+        drill_dir = Path(tempfile.mkdtemp(prefix="homelab-restore-drill-", dir="/tmp"))
+        self.addCleanup(shutil.rmtree, drill_dir, True)
         env = {
             "PATH": f"{fake_bin}:/usr/bin:/bin:/usr/sbin:/sbin",
             "HOMELAB_ROOT": home,
@@ -578,6 +602,47 @@ class BackupRestoreUpgradeTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("docker daemon is unavailable", result.stdout + result.stderr)
 
+    def test_s03_restore_drill_rejects_unsafe_drill_dir(self):
+        script = ROOT / "10-backups-dr" / "restore-drill.sh"
+        with tempfile.TemporaryDirectory() as tmp:
+            victim = Path(tempfile.mkdtemp(prefix="homelab-victim-", dir="/tmp"))
+            self.addCleanup(shutil.rmtree, victim, True)
+            for bad_value in (
+                "",
+                "relative/drill",
+                f"/tmp/../tmp/{victim.name}",
+            ):
+                with self.subTest(value=bad_value):
+                    result = run_command(
+                        ["bash", script, "cleanup"],
+                        env={"HOMELAB_ROOT": Path(tmp) / "homelab", "DRILL_DIR": bad_value},
+                    )
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("ERROR: DRILL_DIR", result.stderr)
+                    self.assertTrue(victim.is_dir(), "malicious DRILL_DIR was cleaned")
+
+    def test_s03_drill_dir_resolver_rejects_root_and_traversal(self):
+        script = ROOT / "10-backups-dr" / "restore-drill.sh"
+        body = (
+            'source "$1"; '
+            'for bad in "/" "" ".." "/tmp/../etc" "relative/path" "/var/tmp/should-reject"; do '
+            'if resolve_drill_dir "$bad" >/dev/null; then echo "accepted:$bad"; exit 1; fi; '
+            'done'
+        )
+        result = run_command(["bash", "-c", body, "_", script])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        valid = run_command(
+            [
+                "bash",
+                "-c",
+                'source "$1"; resolve_drill_dir "/tmp/restore-drill-subdir"',
+                "_",
+                script,
+            ]
+        )
+        self.assertEqual(valid.returncode, 0, valid.stderr)
+        self.assertRegex(valid.stdout.strip(), r"^(/private)?/tmp/restore-drill-subdir$")
+
     def setup_upgrade_fixture(self, tmp_path, fail_on):
         stack = tmp_path / "stack"
         stack.mkdir()
@@ -596,7 +661,8 @@ class BackupRestoreUpgradeTests(unittest.TestCase):
               printf 'pull failed\\n' >&2
               exit 1
             fi
-            if [ "${{FAKE_FAIL_STAGE:-{fail_on}}}" = "up" ] && [[ "$*" == *"compose up"* ]]; then
+            if [ "${{FAKE_FAIL_STAGE:-{fail_on}}}" = "up" ] && [[ "$*" == *"compose up"* ]] && [ ! -f "${{FAKE_UP_FAILED_MARKER}}" ]; then
+              : > "${{FAKE_UP_FAILED_MARKER}}"
               printf 'up failed\\n' >&2
               exit 1
             fi
@@ -610,6 +676,7 @@ class BackupRestoreUpgradeTests(unittest.TestCase):
             "PATH": f"{fake_bin}:/usr/bin:/bin:/usr/sbin:/sbin",
             "HOMELAB_ROOT": tmp_path / "homelab",
             "HOMELAB_SNAP_ROOT": tmp_path / "snapshots",
+            "FAKE_UP_FAILED_MARKER": tmp_path / "up-failed.marker",
         }
         return stack, env
 
@@ -639,6 +706,29 @@ class BackupRestoreUpgradeTests(unittest.TestCase):
                 "IMMICH_VERSION=v1.0.0",
                 (snapshot_dirs[0] / ".env").read_text(encoding="utf-8"),
             )
+
+    def test_r10_upgrade_up_failure_triggers_full_rollback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            stack, env = self.setup_upgrade_fixture(tmp_path, fail_on="up")
+            result = run_command(
+                [
+                    "bash",
+                    ROOT / "09-observability" / "safe-upgrade-rollback.sh",
+                    "upgrade",
+                    stack,
+                    "IMMICH_VERSION",
+                    "v9.9.9",
+                ],
+                env=env,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            env_text = (stack / ".env").read_text(encoding="utf-8")
+            self.assertIn("IMMICH_VERSION=v1.0.0", env_text)
+            self.assertNotIn("v9.9.9", env_text)
+            combined = result.stdout + result.stderr
+            self.assertIn("rolling back", combined)
+            self.assertIn("ROLLBACK COMPLETE", combined)
 
     def test_r10_upgrade_success_still_updates_env_tag(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -670,6 +760,23 @@ class CaddyAndDocumentationTests(unittest.TestCase):
             body = match.group(1)
             self.assertIn("import tailnet_only", body)
             self.assertNotIn("lan_or_tailnet", body)
+
+        tier1 = (
+            ROOT / "06-caddy-https" / "Caddyfile.tier1-tsnet"
+        ).read_text(encoding="utf-8")
+        self.assertIn("(tailnet_only)", tier1)
+        self.assertIn("(lan_or_tailnet)", tier1)
+        site_blocks = re.findall(
+            r"(https://[^\s{]+)\s*\{(.*?)\n\}", tier1, re.S
+        )
+        self.assertEqual(len(site_blocks), 7)
+        for address, body in site_blocks:
+            with self.subTest(address=address):
+                self.assertRegex(body, r"import\s+(tailnet_only|lan_or_tailnet)")
+                if address.endswith(".ts.net") or address.endswith(":8448"):
+                    self.assertIn("import tailnet_only", body)
+                else:
+                    self.assertIn("import lan_or_tailnet", body)
 
     def test_r12_readme_has_no_dead_discussions_link(self):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
@@ -706,6 +813,20 @@ class CaddyAndDocumentationTests(unittest.TestCase):
         self.assertIn("shellcheck", ci)
         self.assertIn("scripts/check-secrets.sh", ci)
         self.assertIn("ShellCheck", ci)
+        self.assertIn("Secret placeholder gate self-test", ci)
+        self.assertIn('./scripts/check-secrets.sh "$scratch"', ci)
+
+    def test_s01_new_and_changed_files_have_chinese_comments(self):
+        for rel in (
+            "scripts/check-secrets.sh",
+            "06-caddy-https/docker-compose.tier1.yml",
+            "02-host-bootstrap/macos-pmset-headless.sh",
+            "05-tailscale-network/verify-tailnet-direct.sh",
+            "09-observability/stack-health-check.sh",
+        ):
+            with self.subTest(path=rel):
+                text = (ROOT / rel).read_text(encoding="utf-8")
+                self.assertRegex(text, r"[\u4e00-\u9fff]")
 
     def test_readme_errata_section_lists_all_audit_items(self):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")

@@ -6,6 +6,8 @@
 # and no Cloudflare DNS-01 token:
 #   cp Caddyfile.tier1-tsnet Caddyfile
 #   docker compose -f docker-compose.tier1.yml up -d
+# 中文：部署前先设置 HOST_TAILSCALE_IP（见 .env.example）；Caddyfile 的
+# tailnet_only / lan_or_tailnet 守卫是第二层防线，避免 LAN 经 SNI 直连。
 name: homelab-core
 
 services:
@@ -15,11 +17,13 @@ services:
     restart: unless-stopped
     mem_limit: 128m
     # Tier-1 Caddyfile listens on 443 and dedicated app ports 8443-8448.
+    # 中文：所有端口只绑定到 Tailscale 地址（HOST_TAILSCALE_IP），
+    # 绝不发布 0.0.0.0，避免同网段设备绕过 tailnet ACL。
     ports:
-      - "443:443"
-      - "443:443/udp"
-      - "8443-8448:8443-8448"
-      - "8443-8448:8443-8448/udp"
+      - "${HOST_TAILSCALE_IP:?Set HOST_TAILSCALE_IP in .env}:443:443"
+      - "${HOST_TAILSCALE_IP:?Set HOST_TAILSCALE_IP in .env}:443:443/udp"
+      - "${HOST_TAILSCALE_IP:?Set HOST_TAILSCALE_IP in .env}:8443-8448:8443-8448"
+      - "${HOST_TAILSCALE_IP:?Set HOST_TAILSCALE_IP in .env}:8443-8448:8443-8448/udp"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - ${HOMELAB_ROOT:-/srv/homelab}/appdata/caddy/data:/data

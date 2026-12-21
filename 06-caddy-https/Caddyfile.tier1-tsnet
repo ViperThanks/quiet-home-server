@@ -24,10 +24,24 @@
   }
 }
 
+# Keep the same source-IP guards as the Tier-2 Caddyfile so the LAN
+# cannot bypass the tailnet by sending the public .ts.net SNI directly
+# to a published port.
+(tailnet_only) {
+  @not_tailnet not remote_ip 100.64.0.0/10 172.20.0.1
+  abort @not_tailnet
+}
+
+(lan_or_tailnet) {
+  @not_private not remote_ip 100.64.0.0/10 192.168.1.0/24 172.20.0.1
+  abort @not_private
+}
+
 # Root origin (:443) goes to Vaultwarden for clean browser-extension and
-# mobile-autofill matching.
+# mobile-autofill matching. Passwords stay Tailnet-only.
 https://quiet-srv.tailnet-example.ts.net {
   import security_headers
+  import tailnet_only
   reverse_proxy vaultwarden:80
 }
 
@@ -36,30 +50,37 @@ https://quiet-srv.tailnet-example.ts.net {
 # all sharing the same .ts.net certificate.
 https://quiet-srv.tailnet-example.ts.net:8443 {
   import security_headers
+  import lan_or_tailnet
   reverse_proxy jellyfin:8096
 }
 
 https://quiet-srv.tailnet-example.ts.net:8444 {
   import security_headers
+  import lan_or_tailnet
   reverse_proxy immich_server:2283
 }
 
 https://quiet-srv.tailnet-example.ts.net:8445 {
   import security_headers
+  import lan_or_tailnet
   reverse_proxy paperless_webserver:8000
 }
 
 https://quiet-srv.tailnet-example.ts.net:8446 {
   import security_headers
+  import lan_or_tailnet
   reverse_proxy open_webui:8080
 }
 
 https://quiet-srv.tailnet-example.ts.net:8447 {
   import security_headers
+  import lan_or_tailnet
   reverse_proxy uptime-kuma:3001
 }
 
 https://quiet-srv.tailnet-example.ts.net:8448 {
   import security_headers
+  # 中文注释：Beszel 指标面板与主 Caddyfile 的 metrics 一致，仅允许 Tailnet 访问。
+  import tailnet_only
   reverse_proxy beszel:8090
 }
