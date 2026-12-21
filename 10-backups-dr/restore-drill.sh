@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# restore-drill.sh — Isolated bare-metal recovery fire drill
+# The Quiet Home Server Handbook — Chapter 10
+# File: companion-repo/10-backups-dr/restore-drill.sh
+# Isolated bare-metal recovery fire drill.
 # Usage:
 #   ./restore-drill.sh run [local|remote]
 #   ./restore-drill.sh cleanup
@@ -7,7 +9,7 @@ set -euo pipefail
 
 HOMELAB_ROOT="${HOMELAB_ROOT:-/srv/homelab}"
 ENV_FILE="${HOMELAB_ROOT}/secrets/restic.env"
-DRILL_DIR="/tmp/restore-drill"
+DRILL_DIR="${DRILL_DIR:-/tmp/restore-drill}"
 DRILL_CTR="restore_drill_vw"
 DRILL_PORT="18080"
 
@@ -31,6 +33,12 @@ run_drill() {
   # shellcheck disable=SC1090
   source "$ENV_FILE"
   export RESTIC_PASSWORD
+
+  # 中文注释：docker 不可用时直接非零退出，避免演练脚本静默放行。
+  if ! docker info >/dev/null 2>&1; then
+    log "ERROR: docker daemon is unavailable; cannot run restore drill."
+    exit 1
+  fi
 
   local repo="$REMOTE_REPO"
   if [ "$source_mode" = "local" ]; then
@@ -64,6 +72,16 @@ run_drill() {
     exit 1
   }
   log "Vaultwarden SQLite PRAGMA integrity_check: OK"
+
+  # 中文注释：只要部署或快照里存在 Immich 栈，就必须有 PostgreSQL 转储，
+  # 缺失时不能跳过并打印 FIRE DRILL PASSED。
+  local restored_immich="${DRILL_DIR}${HOMELAB_ROOT}/stacks/immich"
+  if [ -d "${HOMELAB_ROOT}/stacks/immich" ] || [ -d "${restored_immich}" ]; then
+    [ -f "$pg_dump" ] || {
+      log "ERROR: Immich Postgres snapshot missing from restored backup!"
+      exit 1
+    }
+  fi
 
   if [ -f "$pg_dump" ]; then
     gzip -t "$pg_dump"

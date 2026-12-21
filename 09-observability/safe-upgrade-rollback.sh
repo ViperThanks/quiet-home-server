@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# safe-upgrade-rollback.sh — Schema-aware upgrade & atomic rollback
+# The Quiet Home Server Handbook — Chapter 9
+# File: companion-repo/09-observability/safe-upgrade-rollback.sh
+# Schema-aware upgrade & atomic rollback.
 # Usage:
 #   ./safe-upgrade-rollback.sh upgrade <stack_dir> <env_key> <new_tag>
 #   ./safe-upgrade-rollback.sh rollback <snapshot_dir>
@@ -145,7 +147,18 @@ cmd_upgrade() {
   fi
 
   log "Step 3/5: Pulling pinned images and recreating containers"
-  (cd "$stack_dir" && docker compose pull && docker compose up -d)
+  # 中文注释：先 pull 新镜像；失败时立即把 .env 恢复为旧 tag，避免下次
+  # 任意 docker compose up 意外升级到未拉取的新版本。
+  if ! (cd "$stack_dir" && docker compose pull); then
+    log "ERROR: Image pull failed; restoring previous .env from $snap_dir"
+    cp -p "$snap_dir/.env" "$stack_dir/.env"
+    exit 1
+  fi
+  if ! (cd "$stack_dir" && docker compose up -d); then
+    log "ERROR: Container recreation failed; rolling back..."
+    cmd_rollback "$snap_dir"
+    exit 1
+  fi
 
   log "Step 4/5: Waiting up to 90s for container healthchecks"
   if wait_for_stack_health "$stack_dir" 90; then

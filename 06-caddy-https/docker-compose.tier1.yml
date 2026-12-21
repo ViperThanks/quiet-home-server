@@ -1,0 +1,44 @@
+# The Quiet Home Server Handbook — Chapter 6
+# File: companion-repo/06-caddy-https/docker-compose.tier1.yml
+#
+# Tier-1 edge: stock Caddy 2.11 with native Tailscale .ts.net HTTPS.
+# Use this file instead of docker-compose.yml when you have no domain
+# and no Cloudflare DNS-01 token:
+#   cp Caddyfile.tier1-tsnet Caddyfile
+#   docker compose -f docker-compose.tier1.yml up -d
+name: homelab-core
+
+services:
+  caddy:
+    image: caddy:2.11-alpine
+    container_name: caddy
+    restart: unless-stopped
+    mem_limit: 128m
+    # Tier-1 Caddyfile listens on 443 and dedicated app ports 8443-8448.
+    ports:
+      - "443:443"
+      - "443:443/udp"
+      - "8443-8448:8443-8448"
+      - "8443-8448:8443-8448/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ${HOMELAB_ROOT:-/srv/homelab}/appdata/caddy/data:/data
+      - ${HOMELAB_ROOT:-/srv/homelab}/appdata/caddy/config:/config
+      # Caddy reads the host tailscaled socket to obtain the .ts.net cert.
+      - type: bind
+        source: /var/run/tailscale/tailscaled.sock
+        target: /var/run/tailscale/tailscaled.sock
+        read_only: true
+    networks:
+      - homelab_proxy
+    healthcheck:
+      test:
+        - "CMD-SHELL"
+        - "wget -qO- http://127.0.0.1:2019/config/ >/dev/null || exit 1"
+      interval: 60s
+      timeout: 5s
+      retries: 3
+
+networks:
+  homelab_proxy:
+    external: true

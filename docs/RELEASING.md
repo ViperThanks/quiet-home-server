@@ -48,9 +48,10 @@ There is currently no packaging or signing script in this repository. The
 deliverable is the checked-out tree itself, so the existing scripts are the
 release gate rather than a build pipeline:
 
-- `.github/workflows/ci.yml` runs the syntax gate, `docker compose config` on
-  every stack, `caddy validate` for both Caddyfiles, the placeholder audit,
-  the privacy audit, and the repository smoke tests.
+- `.github/workflows/ci.yml` runs the syntax gate, ShellCheck on every shell
+  script, `docker compose config` on every stack, `caddy validate` for both
+  Caddyfiles, the secret-gate self-test, the placeholder audit, the privacy
+  audit, and the repository tests.
 - `scripts/privacy-audit.sh` is the dependency-free privacy gate. Run it
   locally before tagging; it must exit `0`.
 - `docs/RELEASING.md` (this file) and `README.md` document the only commands

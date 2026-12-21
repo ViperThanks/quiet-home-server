@@ -19,8 +19,8 @@ with no compiled runtime and no package registry.
 | `08-local-ai/` | Ollama + Open WebUI Compose variants and tuning config |
 | `09-observability/` | Uptime Kuma, Beszel, health check, schema-aware upgrade/rollback |
 | `10-backups-dr/` | Restic backup scripts, excludes, systemd units, launchd plist, recovery card |
-| `scripts/` | Repository tooling (`privacy-audit.sh`) |
-| `tests/` | Dependency-light repository smoke tests |
+| `scripts/` | Repository tooling (`privacy-audit.sh`, `check-secrets.sh`) |
+| `tests/` | Dependency-light repository smoke and regression tests |
 | `docs/` | Contributor and release documentation |
 | `.github/` | CI workflow, release-note categories, issue and PR templates |
 

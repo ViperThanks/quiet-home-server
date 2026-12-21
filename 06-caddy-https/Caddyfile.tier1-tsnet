@@ -5,11 +5,10 @@
 # Caddy reads the host tailscaled socket (mounted read-only, long-form
 # bind below) and obtains a trusted Let's Encrypt certificate for the
 # server's .ts.net name automatically.
-# Compose mount (long form, read-only):
-#   - type: bind
-#     source: /var/run/tailscale/tailscaled.sock
-#     target: /var/run/tailscale/tailscaled.sock
-#     read_only: true
+# Pair this file with docker-compose.tier1.yml, which already publishes
+# 443 and 8443-8448 and mounts the tailscaled socket read-only:
+#   cp Caddyfile.tier1-tsnet Caddyfile
+#   docker compose -f docker-compose.tier1.yml up -d
 # Deploy to: /srv/homelab/stacks/core/Caddyfile (rename to Caddyfile)
 {
   admin 127.0.0.1:2019

@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# verify-mounts.sh — Pre-flight mount & phantom-stub guard
+# The Quiet Home Server Handbook — Chapter 3
+# File: companion-repo/03-storage-layout/verify-mounts.sh
+# Pre-flight mount & phantom-stub guard.
 # Run before starting Docker stacks after reboot or power recovery.
 
 set -euo pipefail

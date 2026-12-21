@@ -6,6 +6,13 @@ name: CI
 # (placeholders, personal paths, undocumented addresses, credentials) ships.
 # Runs on ubuntu-latest; the same steps replay verbatim inside a local
 # python:3.12-slim container (Docker CLI + compose plugin mounted in).
+#
+# 中文说明（R-14）：本仓面向英文读者，工作流仍保留英文步骤说明；按团队规范
+# 补充中文注释，记录新增门禁的职责与判定口径：
+#   - ShellCheck：对所有 shell 脚本做静态检查，补足 bash -n 只查语法的缺口；
+#   - 密钥门禁自测：验证 scripts/check-secrets.sh 会拒绝 CHANGE_ME 占位值、
+#     放行已替换的 .env；
+#   - 其余 verify/test/privacy-audit 任务覆盖语法、Compose、Caddy 与隐私审计。
 
 on:
   push:
@@ -111,6 +118,15 @@ jobs:
           sys.exit(1 if failures or checked == 0 else 0)
           PY
 
+      - name: ShellCheck (static analysis beyond bash -n)
+        run: |
+          # 中文：对全部 shell 脚本运行 ShellCheck；任何 error/warning 都失败。
+          shellcheck --version
+          mapfile -t scripts < <(find . -type f -name '*.sh' -not -path './.git/*' | sort)
+          [ "${#scripts[@]}" -gt 0 ] || { echo "no shell scripts found"; exit 1; }
+          shellcheck "${scripts[@]}"
+          echo "shellcheck OK: ${#scripts[@]} script(s)"
+
       - name: docker compose config on every Compose stack (scratch copy, .env from .env.example)
         run: |
           set -euo pipefail
@@ -127,6 +143,20 @@ jobs:
             echo "[PASS] $f -> services: $services"
           done
           echo "compose OK: ${#stacks[@]} stack(s)"
+          rm -rf "$scratch"
+
+      - name: Secret placeholder gate self-test
+        run: |
+          set -euo pipefail
+          # 中文：.env.example 原样当 .env 时必须被拒绝，替换占位值后必须放行。
+          scratch="$(mktemp -d)"
+          mkdir -p "$scratch/stack"
+          cp 04-compose-foundation/.env.example "$scratch/stack/.env"
+          if ./scripts/check-secrets.sh "$scratch" >/dev/null 2>&1; then
+            echo "secret gate failed to reject CHANGE_ME placeholders"; exit 1
+          fi
+          sed -i 's/CHANGE_ME_[A-Z0-9_]*/cleanvalue/g' "$scratch/stack/.env"
+          ./scripts/check-secrets.sh "$scratch"
           rm -rf "$scratch"
 
       - name: Caddy validate (Tier 1 on stock image, Tier 2 on the DNS-01 image built from the repo Dockerfile)

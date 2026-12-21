@@ -1,3 +1,5 @@
+# The Quiet Home Server Handbook — Chapter 10
+# File: companion-repo/10-backups-dr/homelab-backup.timer
 [Unit]
 Description=Run Homelab 3-2-1 Restic Backup Nightly at 03:15
 

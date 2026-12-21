@@ -1,4 +1,6 @@
-# restic-excludes.txt — Prevent cloud bloat & live-DB lock hazards
+# The Quiet Home Server Handbook — Chapter 10
+# File: companion-repo/10-backups-dr/restic-excludes.txt
+# Prevent cloud bloat & live-DB lock hazards.
 #
 # 1. Live database working directories (we back up consistent dumps in
 #    appdata/db-dumps/ instead of raw mid-transaction WAL/PGDATA files)

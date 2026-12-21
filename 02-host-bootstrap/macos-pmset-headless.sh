@@ -41,7 +41,7 @@ pmset -u haltlevel 25 haltafter 5 haltremain 5
 echo "==> [3/4] Checking FileVault pre-boot status..."
 FV_STATUS="$(fdesetup status || true)"
 echo "    ${FV_STATUS}"
-if echo "${FV_STATUS}" | grep -q "FileVault is On"; then
+if grep -q "FileVault is On" <<< "${FV_STATUS}"; then
   echo "    WARNING: FileVault is enabled on the boot volume."
   echo "    After a cold power loss, Apple Silicon pauses at the"
   echo "    pre-boot unlock screen before networking or sshd starts."

@@ -85,7 +85,7 @@ for compose in "${STACKS_DIR}"/*/docker-compose.yml; do
     state="$(json_field "$line" State)"
     status="$(json_field "$line" Status)"
     if [ "$state" = "running" ] && \
-      ! printf '%s' "$status" | grep -qiE 'unhealthy|starting'; then
+      ! grep -qiE 'unhealthy|starting' <<< "$status"; then
       running=$((running + 1))
     else
       bad "stack '${stack}' service '${svc}': ${state:-?} ${status}"

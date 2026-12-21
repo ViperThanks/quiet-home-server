@@ -1,3 +1,5 @@
+# The Quiet Home Server Handbook — Chapter 4
+# File: companion-repo/04-compose-foundation/docker-compose.template.yml
 name: webapp-demo
 
 services:

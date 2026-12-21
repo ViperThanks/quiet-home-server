@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# restic-backup.sh — quiesced DB dumps + dual-target Restic 3-2-1
+# The Quiet Home Server Handbook — Chapter 10
+# File: companion-repo/10-backups-dr/restic-backup.sh
+# Quiesced DB dumps + dual-target Restic 3-2-1.
 set -euo pipefail
 
 HOMELAB_ROOT="${HOMELAB_ROOT:-/srv/homelab}"
@@ -8,7 +10,9 @@ PAPERLESS_DIR="${PAPERLESS_DIR:-/mnt/tank/paperless}"
 ENV_FILE="${HOMELAB_ROOT}/secrets/restic.env"
 EXCLUDES_FILE="${HOMELAB_ROOT}/scripts/restic-excludes.txt"
 DUMP_DIR="${HOMELAB_ROOT}/appdata/db-dumps"
-LOCK_FILE="/tmp/homelab-restic.lock"
+# 中文注释：锁文件放在 HOMELAB_ROOT/appdata 下，避免 systemd PrivateTmp
+# 把定时任务与手工运行的 /tmp 隔离开，导致两个备份并发执行。
+LOCK_FILE="${HOMELAB_ROOT}/appdata/.restic.lock"
 
 log() {
   printf '[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*"
@@ -27,6 +31,7 @@ source "$ENV_FILE"
 export RESTIC_PASSWORD
 
 # Prevent overlapping backup/prune runs across Linux and macOS
+mkdir -p "$(dirname "$LOCK_FILE")"
 if command -v flock >/dev/null 2>&1; then
   exec 9>"$LOCK_FILE"
   flock -n 9 || {
@@ -58,9 +63,20 @@ fi
 mkdir -p "$DUMP_DIR"
 chmod 700 "$DUMP_DIR"
 
+# 中文注释：docker 不可用时必须非零退出，不能把失败当成“容器不存在”
+# 静默跳过而继续上报“备份干净完成”。
+if ! docker info >/dev/null 2>&1; then
+  log "ERROR: docker daemon is unavailable; cannot dump PostgreSQL containers."
+  exit 1
+fi
+
 log "Step 1/5: Creating consistent online database snapshots"
+if ! docker_containers="$(docker ps --format '{{.Names}}')"; then
+  log "ERROR: docker ps failed; refusing to report a clean backup."
+  exit 1
+fi
 for pg_ctr in immich_postgres paperless_postgres; do
-  if docker ps --format '{{.Names}}' | grep -qx "$pg_ctr"; then
+  if grep -qx "$pg_ctr" <<< "$docker_containers"; then
     log "Dumping PostgreSQL container: $pg_ctr"
     docker exec "$pg_ctr" sh -c \
       'pg_dumpall --clean --if-exists -U "${POSTGRES_USER:-postgres}"' \
