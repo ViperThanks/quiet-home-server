@@ -5,6 +5,7 @@ Docker daemon 状态或任何部署/备份/升级脚本的目标目录。脚本�
 bash 脚本指向临时 PATH 下的假命令执行，确保修复在 CI（ubuntu-latest）和
 本地 macOS 上都能复现修复前的红灯。
 """
+import json
 import os
 import re
 import shutil
@@ -752,14 +753,24 @@ class BackupRestoreUpgradeTests(unittest.TestCase):
 class CaddyAndDocumentationTests(unittest.TestCase):
     def test_r14_caddy_tailnet_guards_import_tailnet_only(self):
         text = (ROOT / "06-caddy-https" / "Caddyfile").read_text(encoding="utf-8")
-        for matcher in ("@vault", "@metrics"):
+        tier2_guards = {
+            "@vault": "tailnet_only",
+            "@metrics": "tailnet_only",
+            "@media": "lan_or_tailnet",
+            "@photos": "lan_or_tailnet",
+            "@docs": "lan_or_tailnet",
+            "@ai": "lan_or_tailnet",
+            "@status": "lan_or_tailnet",
+        }
+        for matcher, snippet in tier2_guards.items():
             match = re.search(
                 r"handle\s+" + re.escape(matcher) + r"\s*\{(.*?)\}", text, re.S
             )
             self.assertIsNotNone(match, f"missing handle {matcher}")
             body = match.group(1)
-            self.assertIn("import tailnet_only", body)
-            self.assertNotIn("lan_or_tailnet", body)
+            self.assertIn(f"import {snippet}", body)
+            other = "lan_or_tailnet" if snippet == "tailnet_only" else "tailnet_only"
+            self.assertNotIn(other, body)
 
         tier1 = (
             ROOT / "06-caddy-https" / "Caddyfile.tier1-tsnet"
@@ -775,8 +786,121 @@ class CaddyAndDocumentationTests(unittest.TestCase):
                 self.assertRegex(body, r"import\s+(tailnet_only|lan_or_tailnet)")
                 if address.endswith(".ts.net") or address.endswith(":8448"):
                     self.assertIn("import tailnet_only", body)
+                    self.assertNotIn("lan_or_tailnet", body)
                 else:
                     self.assertIn("import lan_or_tailnet", body)
+                    self.assertNotIn("tailnet_only", body)
+
+        # 中文：守卫语义在 snippet 正文里，必须钉住两份 Caddyfile 的
+        # remote_ip matcher、Tailnet 网段、not 取反与 abort 动作。
+        for rel in (
+            "06-caddy-https/Caddyfile",
+            "06-caddy-https/Caddyfile.tier1-tsnet",
+        ):
+            text = (ROOT / rel).read_text(encoding="utf-8")
+            tailnet = re.search(r"\(tailnet_only\)\s*\{(.*?)\n\}", text, re.S)
+            lan = re.search(r"\(lan_or_tailnet\)\s*\{(.*?)\n\}", text, re.S)
+            with self.subTest(file=rel):
+                self.assertIsNotNone(tailnet, f"missing (tailnet_only) in {rel}")
+                self.assertIsNotNone(lan, f"missing (lan_or_tailnet) in {rel}")
+                tailnet_body = tailnet.group(1)
+                lan_body = lan.group(1)
+                self.assertIn(
+                    "@not_tailnet not remote_ip 100.64.0.0/10 172.20.0.1",
+                    tailnet_body,
+                )
+                self.assertIn("100.64.0.0/10", tailnet_body)
+                self.assertNotIn("192.168.1.", tailnet_body)
+                self.assertRegex(tailnet_body, r"abort\s+@not_tailnet")
+                self.assertIn(
+                    "@not_private not remote_ip 100.64.0.0/10 192.168.1.0/24 172.20.0.1",
+                    lan_body,
+                )
+                self.assertIn("100.64.0.0/10", lan_body)
+                self.assertRegex(lan_body, r"abort\s+@not_private")
+
+    def test_s04_caddy_adapt_compiles_remote_ip_guards(self):
+        caddy = shutil.which("caddy")
+        if not caddy:
+            self.skipTest("caddy binary is not available in PATH")
+
+        def collect_guards(node, found):
+            if isinstance(node, dict):
+                match = node.get("match")
+                handle = node.get("handle")
+                if isinstance(match, list) and isinstance(handle, list):
+                    for matcher in match:
+                        if not isinstance(matcher, dict):
+                            continue
+                        for negated in matcher.get("not", []) or []:
+                            if not isinstance(negated, dict):
+                                continue
+                            remote_ip = negated.get("remote_ip")
+                            if not isinstance(remote_ip, dict):
+                                continue
+                            ranges = frozenset(remote_ip.get("ranges", []))
+                            aborted = any(
+                                isinstance(item, dict)
+                                and item.get("handler") == "static_response"
+                                and item.get("abort") is True
+                                for item in handle
+                            )
+                            found.append((ranges, aborted))
+                for value in node.values():
+                    collect_guards(value, found)
+            elif isinstance(node, list):
+                for value in node:
+                    collect_guards(value, found)
+
+        expected_tailnet = frozenset({"100.64.0.0/10", "172.20.0.1"})
+        expected_lan = frozenset({"100.64.0.0/10", "192.168.1.0/24", "172.20.0.1"})
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            for rel in (
+                "06-caddy-https/Caddyfile",
+                "06-caddy-https/Caddyfile.tier1-tsnet",
+            ):
+                config = ROOT / rel
+                result = run_command(
+                    [caddy, "adapt", "--adapter", "caddyfile", "--config", config]
+                )
+                if result.returncode != 0 and "dns.providers.cloudflare" in result.stderr:
+                    # 中文：本机 stock caddy 未编入 DNS-01 插件；仅在临时副本中
+                    # 去掉 tls{} 块后做 adapt，站点路由与 remote_ip 守卫保持原样。
+                    sanitized = re.sub(
+                        r"\n  tls \{\n.*?\n  \}\n",
+                        "\n",
+                        config.read_text(encoding="utf-8"),
+                        count=1,
+                        flags=re.S,
+                    )
+                    self.assertNotEqual(sanitized, config.read_text(encoding="utf-8"))
+                    adapted_config = tmp_path / f"{config.name}.adapt"
+                    adapted_config.write_text(sanitized, encoding="utf-8")
+                    result = run_command(
+                        [
+                            caddy,
+                            "adapt",
+                            "--adapter",
+                            "caddyfile",
+                            "--config",
+                            adapted_config,
+                        ]
+                    )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                doc = json.loads(result.stdout)
+                guards = []
+                collect_guards(doc, guards)
+                with self.subTest(file=rel):
+                    self.assertEqual(
+                        sum(1 for ranges, _ in guards if ranges == expected_tailnet), 2
+                    )
+                    self.assertEqual(
+                        sum(1 for ranges, _ in guards if ranges == expected_lan), 5
+                    )
+                    self.assertEqual(len(guards), 7)
+                    self.assertTrue(all(aborted for _, aborted in guards))
+                    self.assertIn("100.64.0.0/10", result.stdout)
 
     def test_r12_readme_has_no_dead_discussions_link(self):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")

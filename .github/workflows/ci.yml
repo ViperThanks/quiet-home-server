@@ -175,6 +175,55 @@ jobs:
           # than a real 40-character API token, so the stand-in must be exactly that long (never a secret).
           docker run --rm -e CF_API_TOKEN=CHANGE_ME_CF_DNS_TOKEN_00000000000000000 -v "$GITHUB_WORKSPACE/06-caddy-https:/srv:ro" -w /srv "$CADDY_DNS_IMAGE" \
             caddy validate --adapter caddyfile --config /srv/Caddyfile
+          # 中文：用 caddy adapt 验证两份配置编译后的 remote_ip 守卫为 2+5 条。
+          echo "== Caddy adapt: assert remote_ip guards compile in both Caddyfiles"
+          docker run --rm -v "$GITHUB_WORKSPACE/06-caddy-https:/srv:ro" -w /srv "$CADDY_IMAGE" \
+            caddy adapt --adapter caddyfile --config /srv/Caddyfile.tier1-tsnet > /tmp/tier1-adapt.json
+          docker run --rm -e CF_API_TOKEN=CHANGE_ME_CF_DNS_TOKEN_00000000000000000 -v "$GITHUB_WORKSPACE/06-caddy-https:/srv:ro" -w /srv "$CADDY_DNS_IMAGE" \
+            caddy adapt --adapter caddyfile --config /srv/Caddyfile > /tmp/tier2-adapt.json
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          def collect(node, out):
+              if isinstance(node, dict):
+                  match = node.get("match")
+                  handle = node.get("handle")
+                  if isinstance(match, list) and isinstance(handle, list):
+                      for matcher in match:
+                          if not isinstance(matcher, dict):
+                              continue
+                          for negated in matcher.get("not", []) or []:
+                              if not isinstance(negated, dict):
+                                  continue
+                              remote_ip = negated.get("remote_ip")
+                              if not isinstance(remote_ip, dict):
+                                  continue
+                              ranges = frozenset(remote_ip.get("ranges", []))
+                              aborted = any(
+                                  isinstance(item, dict)
+                                  and item.get("handler") == "static_response"
+                                  and item.get("abort") is True
+                                  for item in handle
+                              )
+                              out.append((ranges, aborted))
+                  for value in node.values():
+                      collect(value, out)
+              elif isinstance(node, list):
+                  for value in node:
+                      collect(value, out)
+
+          tailnet = frozenset({"100.64.0.0/10", "172.20.0.1"})
+          lan = frozenset({"100.64.0.0/10", "192.168.1.0/24", "172.20.0.1"})
+          for name in ("tier1", "tier2"):
+              doc = json.loads(Path(f"/tmp/{name}-adapt.json").read_text())
+              guards = []
+              collect(doc, guards)
+              assert sum(1 for r, _ in guards if r == tailnet) == 2, name
+              assert sum(1 for r, _ in guards if r == lan) == 5, name
+              assert len(guards) == 7 and all(a for _, a in guards), name
+              print(f"[PASS] {name} adapt: 2 tailnet_only + 5 lan_or_tailnet remote_ip guards")
+          PY
           docker image rm "$CADDY_DNS_IMAGE" >/dev/null
           echo "caddy OK: 2/2 Caddyfiles valid"
 
