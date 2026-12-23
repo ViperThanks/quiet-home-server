@@ -7,10 +7,7 @@ Docker, Tailscale, Caddy, Jellyfin, Vaultwarden, Local AI, and Automated
 It is free, MIT-licensed, and it always will be: nothing in the book is
 gated behind a sign-up, an e-mail form, or a purchase.
 
-The book is available on Amazon in Kindle and paperback editions.
-
-<!-- After the book is live, link the sentence above:
-     [available on Amazon](https://www.amazon.com/dp/YOUR_ASIN) in Kindle and paperback editions. -->
+The book is [available on Amazon](https://www.amazon.com/dp/B0HXCH7SL4) (paperback live; Kindle edition in review).
 
 ## Known Issues & Errata (2026-12-21)
 
