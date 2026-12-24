@@ -76,7 +76,10 @@ jobs:
               rel = path.relative_to(root).as_posix()
               if path.name.startswith("."):
                   continue
-              text = path.read_text(encoding="utf-8")
+              raw = path.read_bytes()
+              if b"\x00" in raw:
+                  continue
+              text = raw.decode("utf-8")
               if path.suffix in (".yml", ".yaml"):
                   try:
                       doc = yaml.safe_load(text)
@@ -243,8 +246,13 @@ jobs:
               "work-in-progress marker": r"\bTO[D]O\b|\bFIX[M]E\b|\bXX[X]\b",
           }
           hits = 0
+          scanned = 0
           for path in files:
-              text = path.read_text(encoding="utf-8")
+              raw = path.read_bytes()
+              if b"\x00" in raw:
+                  continue
+              scanned += 1
+              text = raw.decode("utf-8")
               if path.suffix == ".md":
                   text = re.sub(r"<!--.*?-->", "", text, flags=re.S)   # HTML comments are invisible on GitHub
               for label, pattern in PLACEHOLDERS.items():
@@ -252,7 +260,7 @@ jobs:
                       line = text.count("\n", 0, m.start()) + 1
                       print(f"[FAIL] {path}:{line}: {label}: {m.group(0)!r}")
                       hits += 1
-          print(f"placeholder audit: {len(files)} files scanned, {hits} hit(s)")
+          print(f"placeholder audit: {scanned} files scanned, {hits} hit(s)")
           sys.exit(1 if hits else 0)
           PY
 
@@ -295,8 +303,13 @@ jobs:
           }
 
           hits = 0
+          scanned = 0
           for path in files:
-              text = path.read_text(encoding="utf-8")
+              raw = path.read_bytes()
+              if b"\x00" in raw:
+                  continue
+              scanned += 1
+              text = raw.decode("utf-8")
               for label, pattern in PATTERNS.items():
                   for m in re.finditer(pattern, text):
                       line = text.count("\n", 0, m.start()) + 1
@@ -309,7 +322,7 @@ jobs:
                   line = text.count("\n", 0, m.start()) + 1
                   print(f"[FAIL] {path}:{line}: IPv4 literal outside the documented placeholder allow-list: {ip}")
                   hits += 1
-          print(f"privacy audit: {len(files)} files x {len(PATTERNS) + 1} pattern families, {hits} hit(s)")
+          print(f"privacy audit: {scanned} files x {len(PATTERNS) + 1} pattern families, {hits} hit(s)")
           sys.exit(1 if hits else 0)
           PY
 
